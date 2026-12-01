@@ -1,0 +1,247 @@
+package environment
+
+import (
+	"fmt"
+	"maps"
+
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/utils/ptr"
+	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
+
+	t3codev1alpha1 "github.com/tecnobrat/t3code-operator/api/v1alpha1"
+)
+
+var MiddlewareGVK = schema.GroupVersionKind{Group: "traefik.io", Version: "v1alpha1", Kind: "Middleware"}
+
+func withLabels(current, desired map[string]string) map[string]string {
+	if current == nil {
+		current = map[string]string{}
+	}
+	maps.Copy(current, desired)
+	return current
+}
+
+func MutateNamespace(ns *corev1.Namespace, env *t3codev1alpha1.T3Environment) {
+	ns.Labels = withLabels(ns.Labels, Labels(env))
+	ns.Labels["pod-security.kubernetes.io/enforce"] = "restricted"
+}
+
+func MutateHomeClaim(pvc *corev1.PersistentVolumeClaim, env *t3codev1alpha1.T3Environment) {
+	pvc.Labels = withLabels(pvc.Labels, Labels(env))
+	if !pvc.CreationTimestamp.IsZero() {
+		return
+	}
+	pvc.Spec.AccessModes = []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce}
+	pvc.Spec.StorageClassName = nil
+	if class := env.Spec.Storage.StorageClassName; class != nil && *class != "" {
+		pvc.Spec.StorageClassName = class
+	}
+	pvc.Spec.Resources.Requests = corev1.ResourceList{corev1.ResourceStorage: env.Spec.Storage.Size}
+}
+
+func MutateServiceAccount(sa *corev1.ServiceAccount, env *t3codev1alpha1.T3Environment) {
+	sa.Labels = withLabels(sa.Labels, Labels(env))
+	sa.AutomountServiceAccountToken = ptr.To(false)
+}
+
+func MutateDeployment(d *appsv1.Deployment, env *t3codev1alpha1.T3Environment, cfg Config) {
+	labels := Labels(env)
+	d.Labels = withLabels(d.Labels, labels)
+	if d.CreationTimestamp.IsZero() {
+		d.Spec.Selector = &metav1.LabelSelector{MatchLabels: labels}
+	}
+
+	replicas := int32(1)
+	if env.Spec.Suspend {
+		replicas = 0
+	}
+	d.Spec.Replicas = &replicas
+	d.Spec.Strategy = appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType}
+	d.Spec.Template.Labels = withLabels(d.Spec.Template.Labels, labels)
+	d.Spec.Template.Spec = podSpec(env, cfg)
+}
+
+func Image(env *t3codev1alpha1.T3Environment, cfg Config) string {
+	switch {
+	case env.Spec.Image != "":
+		return env.Spec.Image
+	case env.Spec.Channel == t3codev1alpha1.ChannelNightly:
+		return cfg.NightlyImage
+	default:
+		return cfg.DefaultImage
+	}
+}
+
+func podSpec(env *t3codev1alpha1.T3Environment, cfg Config) corev1.PodSpec {
+	image := Image(env, cfg)
+	var pullSecrets []corev1.LocalObjectReference
+	if cfg.ImagePullSecret != "" {
+		pullSecrets = []corev1.LocalObjectReference{{Name: cfg.ImagePullSecret}}
+	}
+
+	return corev1.PodSpec{
+		ServiceAccountName:           WorkloadName,
+		AutomountServiceAccountToken: ptr.To(false),
+		// Service links would inject T3CODE_PORT=tcp://... for the `t3code` Service, which T3 Code reads as its port.
+		EnableServiceLinks: ptr.To(false),
+		ImagePullSecrets:   pullSecrets,
+		NodeSelector:       map[string]string{"kubernetes.io/arch": "amd64"},
+		SecurityContext: &corev1.PodSecurityContext{
+			RunAsNonRoot: ptr.To(true),
+			RunAsUser:    ptr.To(int64(UserID)),
+			RunAsGroup:   ptr.To(int64(UserID)),
+			FSGroup:      ptr.To(int64(UserID)),
+			// Avoids a recursive chmod of the home volume on every mount, which would loosen ~/.ssh key permissions.
+			FSGroupChangePolicy: ptr.To(corev1.FSGroupChangeOnRootMismatch),
+			SeccompProfile:      &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+		},
+		Containers: []corev1.Container{
+			{
+				Name:            WorkloadName,
+				Image:           image,
+				ImagePullPolicy: corev1.PullAlways,
+				Env:             []corev1.EnvVar{{Name: "HOME", Value: HomeDir}},
+				Ports:           []corev1.ContainerPort{{Name: "http", ContainerPort: ServerPort, Protocol: corev1.ProtocolTCP}},
+				ReadinessProbe: &corev1.Probe{
+					ProbeHandler: corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromString("http")}},
+				},
+				Resources:       env.Spec.Resources,
+				SecurityContext: containerSecurityContext(),
+				VolumeMounts:    homeMounts(),
+			},
+			{
+				Name:            AdminContainerName,
+				Image:           image,
+				ImagePullPolicy: corev1.PullAlways,
+				Command:         []string{AdminCommand},
+				Env: []corev1.EnvVar{
+					{Name: "HOME", Value: HomeDir},
+					{Name: "T3CODE_ADMIN_OWNER", Value: Owner(env)},
+					{Name: "T3CODE_ADMIN_BASE_URL", Value: URL(env, cfg)},
+					{Name: "T3CODE_ADMIN_BASE_PATH", Value: AdminPathPrefix},
+					{Name: "T3CODE_ADMIN_LISTEN", Value: fmt.Sprintf(":%d", AdminPort)},
+					{Name: "T3CODE_ADMIN_T3_BASE_DIR", Value: T3BaseDir},
+				},
+				Ports: []corev1.ContainerPort{{Name: "admin", ContainerPort: AdminPort, Protocol: corev1.ProtocolTCP}},
+				ReadinessProbe: &corev1.Probe{
+					ProbeHandler: corev1.ProbeHandler{HTTPGet: &corev1.HTTPGetAction{
+						Path: AdminHealthzPath,
+						Port: intstr.FromString("admin"),
+					}},
+				},
+				SecurityContext: containerSecurityContext(),
+				VolumeMounts:    homeMounts(),
+			},
+		},
+		Volumes: []corev1.Volume{{
+			Name: HomeClaimName,
+			VolumeSource: corev1.VolumeSource{
+				PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: HomeClaimName},
+			},
+		}},
+	}
+}
+
+func containerSecurityContext() *corev1.SecurityContext {
+	return &corev1.SecurityContext{
+		AllowPrivilegeEscalation: ptr.To(false),
+		Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+	}
+}
+
+func homeMounts() []corev1.VolumeMount {
+	return []corev1.VolumeMount{{Name: HomeClaimName, MountPath: HomeDir}}
+}
+
+func MutateService(svc *corev1.Service, env *t3codev1alpha1.T3Environment) {
+	svc.Labels = withLabels(svc.Labels, Labels(env))
+	svc.Spec.Selector = Labels(env)
+	svc.Spec.Ports = []corev1.ServicePort{
+		{Name: "http", Port: ServerPort, TargetPort: intstr.FromString("http"), Protocol: corev1.ProtocolTCP},
+		{Name: "admin", Port: AdminPort, TargetPort: intstr.FromString("admin"), Protocol: corev1.ProtocolTCP},
+	}
+}
+
+func NewMiddleware(namespace string) *unstructured.Unstructured {
+	mw := &unstructured.Unstructured{}
+	mw.SetGroupVersionKind(MiddlewareGVK)
+	mw.SetNamespace(namespace)
+	mw.SetName(MiddlewareName)
+	return mw
+}
+
+func MutateMiddleware(mw *unstructured.Unstructured, env *t3codev1alpha1.T3Environment, cfg Config) error {
+	mw.SetLabels(withLabels(mw.GetLabels(), Labels(env)))
+	return unstructured.SetNestedMap(mw.Object, map[string]any{
+		"address":            cfg.AuthURL,
+		"trustForwardHeader": true,
+		"authResponseHeaders": []any{
+			"X-authentik-username",
+			"X-authentik-groups",
+			"X-authentik-email",
+			"X-authentik-name",
+			"X-authentik-uid",
+		},
+	}, "spec", "forwardAuth")
+}
+
+func MutateHTTPRoute(route *gatewayv1.HTTPRoute, env *t3codev1alpha1.T3Environment, cfg Config) {
+	route.Labels = withLabels(route.Labels, Labels(env))
+	metav1.SetMetaDataAnnotation(&route.ObjectMeta, GatusEndpointAnnotation, "url: "+URL(env, cfg)+AdminHealthzPath)
+	gatewayNamespace := gatewayv1.Namespace(cfg.GatewayNamespace)
+	route.Spec = gatewayv1.HTTPRouteSpec{
+		CommonRouteSpec: gatewayv1.CommonRouteSpec{
+			ParentRefs: []gatewayv1.ParentReference{{
+				Name:      gatewayv1.ObjectName(cfg.GatewayName),
+				Namespace: &gatewayNamespace,
+			}},
+		},
+		Hostnames: []gatewayv1.Hostname{gatewayv1.Hostname(Hostname(env, cfg))},
+		Rules: []gatewayv1.HTTPRouteRule{
+			{
+				Matches: []gatewayv1.HTTPRouteMatch{{
+					Path: &gatewayv1.HTTPPathMatch{
+						Type:  ptr.To(gatewayv1.PathMatchExact),
+						Value: ptr.To(AdminHealthzPath),
+					},
+					Method: ptr.To(gatewayv1.HTTPMethodGet),
+				}},
+				BackendRefs: serviceBackend(AdminPort),
+			},
+			{
+				Matches: []gatewayv1.HTTPRouteMatch{{
+					Path: &gatewayv1.HTTPPathMatch{
+						Type:  ptr.To(gatewayv1.PathMatchPathPrefix),
+						Value: ptr.To(AdminPathPrefix),
+					},
+				}},
+				Filters: []gatewayv1.HTTPRouteFilter{{
+					Type: gatewayv1.HTTPRouteFilterExtensionRef,
+					ExtensionRef: &gatewayv1.LocalObjectReference{
+						Group: gatewayv1.Group(MiddlewareGVK.Group),
+						Kind:  gatewayv1.Kind(MiddlewareGVK.Kind),
+						Name:  MiddlewareName,
+					},
+				}},
+				BackendRefs: serviceBackend(AdminPort),
+			},
+			{BackendRefs: serviceBackend(ServerPort)},
+		},
+	}
+}
+
+func serviceBackend(port gatewayv1.PortNumber) []gatewayv1.HTTPBackendRef {
+	return []gatewayv1.HTTPBackendRef{{
+		BackendRef: gatewayv1.BackendRef{
+			BackendObjectReference: gatewayv1.BackendObjectReference{
+				Name: WorkloadName,
+				Port: ptr.To(port),
+			},
+		},
+	}}
+}

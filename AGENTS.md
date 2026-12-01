@@ -1,0 +1,141 @@
+# Project Instructions (t3code-operator)
+
+Audience: AI coding agents working on this repo. Keep changes lean and forward-only.
+
+## What this is
+
+A Kubernetes operator that provisions per-user T3 Code environments. A cluster-scoped `T3Environment`
+(`t3code.tecnobrat.com/v1alpha1`) named after a user reconciles into namespace `t3code-env-<name>`: a retained home
+PVC, a single-replica Deployment, a Service, a Traefik `forwardAuth` Middleware pointing at `--auth-url`, and a
+Gateway API HTTPRoute at `<name><hostname-suffix>`. The pod runs the environment image twice: `t3 serve`, reached at `/` and gated only by T3 Code's
+own pairing auth, and the `t3code-admin` sidecar (`cmd/admin`, `internal/admin`), reached at `/_admin` behind the
+forwardAuth Middleware (except `GET /_admin/healthz`, which stays unauthenticated for health checks). The
+sidecar shares the home volume and drives `t3 auth` to mint pairing links and revoke sessions for the owner
+(`spec.owner`, defaulting to the resource name).
+
+Layout: `api/v1alpha1` (types; markers drive generated CRD/RBAC), `internal/environment` (pure object builders),
+`internal/controller` (reconciler + envtest suite), `cmd/operator`, `internal/webadmin` (operator web admin,
+behind forwardAuth except `GET /healthz`), `cmd/admin` + `internal/admin` (admin sidecar),
+`internal/ui` (stylesheet and template helpers both admin UIs embed), `deploy/` (kustomize install manifests),
+`images/environment` (the per-user environment image, built once per `spec.channel`: `environment` from the stable
+T3 Code pin, `environment-nightly` with `T3CODE_CHANNEL=nightly` from the nightly pin).
+
+The web admin edits only T3Environments labelled `app.kubernetes.io/managed-by: t3code-admin` (it stamps that label on
+the ones it creates); everything else, such as GitOps-managed environments, is read-only there.
+
+Generated files (`zz_generated.deepcopy.go`, `deploy/crd/`, `deploy/rbac/role.yaml`) come from `mise run format`;
+never edit them by hand. Envtest needs `KUBEBUILDER_ASSETS`; `mise run test` sets it.
+
+## MANDATORY QUALITY WORKFLOW
+
+**CRITICAL: the complete quality workflow is NOT OPTIONAL. Always run it after ANY change, including code, tests,
+docs, configs, manifests, and workflows.**
+
+```bash
+mise run format
+mise run check
+```
+
+`format` regenerates and formats sources; `check` runs exactly what CI runs.
+
+### RULES
+
+- Do not skip the check because a change looks "small" or "obvious".
+- Do not substitute individual verbs or pieces for the complete `mise run check` gate.
+- If it fails, fix the issue and rerun until it passes cleanly. The work is not done until it does.
+
+## Toolchain & environment
+
+- Tool and runtime versions are managed by **mise**; `mise.toml` is the toolchain source of truth (updated by
+  Renovate), and `tasks.toml` defines the canonical task graph. Never hardcode versions in docs or code; read
+  `mise.toml`.
+- mise provisions the toolchain; if a tool is missing, run `mise install`. Install Go modules with `mise run deps`;
+  every task that runs Go depends on it, and it skips itself while `go.mod` and `go.sum` are unchanged.
+- Task names are verbs (`deps`, `format`, `lint`, `test`, `build`, `scan`, `check`) with one-level `<verb>:<thing>`
+  pieces (`lint:tasks`, `lint:modules`, `lint:generated`, `lint:go`, `lint:yaml`, `lint:actions`, `lint:shell`,
+  `lint:kustomize`, `lint:kubernetes`, `scan:deps-config`, `scan:secrets`) and the `test:coverage` variant. A verb
+  runs all of its pieces; `check` runs `lint`, `test:coverage`, `build` and `scan`.
+- `mise.lock` references uv lock sidecars under `.mise/locks/` for uvx-backed tools (yamllint). They are part of
+  the lockfile: commit them alongside `mise.lock`, and regenerate both with `mise lock`. CI's
+  `mise install --locked` fails without them.
+- All tools are mise-provisioned. Never hand-install a linter or runtime with a curl script, package manager, or ad
+  hoc binary download.
+
+### CI trigger contract
+
+CI (`.github/workflows/ci.yaml`) runs on GitHub-hosted runners for every pull request and every push to `main`. It
+uses `pull_request`, never `pull_request_target`, so fork pull requests run with a read-only token and no secrets;
+keep every job's `permissions` least-privilege. `check` is split across two parallel jobs: `Lint, scan, build` runs
+`mise run --skip-tools lint ::: scan ::: build` and `Test` runs `mise run --skip-tools test:coverage`. Each installs its
+complete tool boundary through `install_args` so task execution cannot silently install anything else, and keeps its
+own Go cache. Pass `--skip-tools` explicitly in every CI invocation. Task definitions live in `tasks.toml`; change commands
+there rather than duplicating bare invocations in workflows or documentation. The mise and Go caches restore for both
+event types and save only from `main`. Concurrency is job-level, and every job's group includes a key unique to that
+job, so stale runs are cancelled per job and jobs never cancel each other.
+
+CI also builds every image without pushing, in parallel `Build (image: …)` jobs using the GitHub Actions build cache,
+which only `main` writes. Branch protection requires the `Check` job, the CI version of `mise run check`: it only
+aggregates the other jobs and fails if any of them did not succeed; keep that name when renaming or adding jobs, and
+add every new job to its `needs`.
+
+## Commands
+
+- Install dependencies: `mise run deps`
+- Regenerate and format sources: `mise run format`
+- Complete local gate: `mise run check`
+- Focused work: a verb such as `mise run lint` or `mise run test`, or a piece such as `mise run lint:go`
+- List every verb and piece: `mise tasks`
+
+## Conventional Commits (CI)
+
+Pull request titles are validated by `.github/workflows/pr-title.yaml` (`Lint PR title`)
+([semantic-pull-request](https://github.com/amannn/action-semantic-pull-request)). Use
+[Conventional Commits](https://www.conventionalcommits.org/) so the check passes.
+
+**Required shape:** `type: description` or `type(scope): description` (scope is optional).
+
+**Allowed `type` values** (must be lowercase, match CI exactly):
+
+- `feat` — new behavior or user-facing capability
+- `fix` — bug fix
+- `perf` — performance improvement
+- `refactor` — internal change without intended behavior change
+- `docs` — documentation only
+- `chore` — maintenance, tooling, deps, config not tied to a user feature
+- `changelog` — changelog-oriented updates
+- `ci` — CI workflow or automation
+
+**Commits:** use the same convention for individual commit messages so history stays consistent; the CI job
+validates the **PR title**, not each commit.
+
+## Git & pull requests
+
+- Branch off freshly-fetched `origin/main`, use Conventional Commits, keep commits scoped to a single logical change,
+  and leave the merge to a human.
+- Never force-push `main`, rewrite shared history, commit secrets, or change git/signing config.
+- Superpowers plan and spec documents are local implementation aids; `docs/superpowers/` is gitignored and must not be
+  committed.
+
+## Comments
+
+Comments are reserved for things that are genuinely complex or confusing — non-obvious constraints, invariants,
+concurrency rules, upstream behavior, or workarounds for specific bugs. If removing the comment wouldn't confuse a
+future reader, don't write it. Keep them to 1-3 lines; if understanding the code requires a long comment, refactor
+the code instead.
+
+- **No narration comments.** Don't restate what the code or config does.
+- **No tombstone comments.** Don't leave notes about removed/renamed/replaced functionality. Git history is the
+  record.
+- **No reminder comments.** Don't write `// note that…` or `# remember to…` — encode the constraint in types,
+  validation, or tests instead.
+- **No PR-context comments.** Don't reference the current task, reviewer, or requester. Those belong in the PR
+  description and rot fast.
+- **No commented-out code.** Delete it.
+- **No TODO comments** for bugs or cleanup; use issues or commits. TODOs are acceptable only for genuinely
+  unimplemented features.
+
+## Forbidden
+
+- Introducing Helm, pre-commit hooks, docker-compose, or OSS release boilerplate.
+- Logging or persisting credentials.
+- Rewriting history unless explicitly instructed: no force-push, no amend, no rebasing away user work.

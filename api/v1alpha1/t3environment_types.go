@@ -1,0 +1,103 @@
+package v1alpha1
+
+import (
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+// Channel is the upstream T3 Code release track an environment follows.
+// +kubebuilder:validation:Enum=latest;nightly
+type Channel string
+
+const (
+	ChannelLatest  Channel = "latest"
+	ChannelNightly Channel = "nightly"
+)
+
+type T3EnvironmentSpec struct {
+	// Channel selects the operator's environment image for the latest stable or the nightly T3 Code release.
+	// +kubebuilder:default=latest
+	// +optional
+	Channel Channel `json:"channel,omitempty"`
+
+	// Image overrides the image the channel selects. It must be built from the default image, which provides the t3
+	// and t3code-admin binaries both containers run.
+	// +optional
+	Image string `json:"image,omitempty"`
+
+	// Owner is the Authentik username allowed into the admin app. Defaults to the resource name.
+	// +optional
+	Owner string `json:"owner,omitempty"`
+
+	// Suspend scales the environment to zero while keeping its data.
+	// +optional
+	Suspend bool `json:"suspend,omitempty"`
+
+	// +kubebuilder:default={}
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="storage is immutable"
+	// +optional
+	Storage StorageSpec `json:"storage,omitzero"`
+
+	// Resources for the environment container. CPU and memory quantities must not be negative and a request must not
+	// exceed its limit, so a spec the pod would reject is refused on write.
+	// +kubebuilder:validation:XValidation:rule="!has(self.requests) || !('cpu' in self.requests) || !quantity(string(self.requests['cpu'])).isLessThan(quantity('0'))",message="cpu request must not be negative"
+	// +kubebuilder:validation:XValidation:rule="!has(self.requests) || !('memory' in self.requests) || !quantity(string(self.requests['memory'])).isLessThan(quantity('0'))",message="memory request must not be negative"
+	// +kubebuilder:validation:XValidation:rule="!has(self.limits) || !('cpu' in self.limits) || !quantity(string(self.limits['cpu'])).isLessThan(quantity('0'))",message="cpu limit must not be negative"
+	// +kubebuilder:validation:XValidation:rule="!has(self.limits) || !('memory' in self.limits) || !quantity(string(self.limits['memory'])).isLessThan(quantity('0'))",message="memory limit must not be negative"
+	// +kubebuilder:validation:XValidation:rule="!has(self.requests) || !has(self.limits) || !('cpu' in self.requests) || !('cpu' in self.limits) || !quantity(string(self.requests['cpu'])).isGreaterThan(quantity(string(self.limits['cpu'])))",message="cpu request must not exceed the cpu limit"
+	// +kubebuilder:validation:XValidation:rule="!has(self.requests) || !has(self.limits) || !('memory' in self.requests) || !('memory' in self.limits) || !quantity(string(self.requests['memory'])).isGreaterThan(quantity(string(self.limits['memory'])))",message="memory request must not exceed the memory limit"
+	// +optional
+	Resources corev1.ResourceRequirements `json:"resources,omitempty"`
+}
+
+type StorageSpec struct {
+	// +kubebuilder:default="50Gi"
+	// +kubebuilder:validation:XValidation:rule="quantity(string(self)).isGreaterThan(quantity('0'))",message="size must be greater than zero"
+	// +optional
+	Size resource.Quantity `json:"size,omitzero"`
+
+	// +kubebuilder:validation:MaxLength=253
+	// An empty class selects the cluster default; anything else must be a DNS subdomain, as the PVC requires.
+	// +kubebuilder:validation:Pattern=`^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$`
+	// +optional
+	StorageClassName *string `json:"storageClassName,omitempty"`
+}
+
+type T3EnvironmentStatus struct {
+	// +optional
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+
+	// +optional
+	URL string `json:"url,omitempty"`
+
+	// +listType=map
+	// +listMapKey=type
+	// +optional
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
+// +kubebuilder:resource:scope=Cluster,shortName=t3env
+// +kubebuilder:printcolumn:name="URL",type=string,JSONPath=`.status.url`
+// +kubebuilder:printcolumn:name="Ready",type=string,JSONPath=`.status.conditions[?(@.type=="Ready")].status`
+// +kubebuilder:printcolumn:name="Channel",type=string,JSONPath=`.spec.channel`
+// +kubebuilder:printcolumn:name="Suspended",type=boolean,JSONPath=`.spec.suspend`
+// +kubebuilder:validation:XValidation:rule="self.metadata.name.size() <= 52 && self.metadata.name.matches('^[a-z0-9]([-a-z0-9]*[a-z0-9])?$')",message="name must be a DNS label of at most 52 characters"
+type T3Environment struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+
+	// +kubebuilder:default={}
+	// +optional
+	Spec   T3EnvironmentSpec   `json:"spec,omitempty"`
+	Status T3EnvironmentStatus `json:"status,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+type T3EnvironmentList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []T3Environment `json:"items"`
+}

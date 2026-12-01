@@ -1,0 +1,92 @@
+{{define "head"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>T3 Code environments</title>
+<meta name="color-scheme" content="dark">
+<style>
+{{baseCSS}}
+.page-head { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1rem; margin-bottom: 2rem; }
+.page-head h1 { font-size: 1.6rem; letter-spacing: -.015em; }
+.page-head .button { margin-left: auto; }
+fieldset.form { display: contents; }
+main > .callout { margin-bottom: 1.5rem; }
+
+.envs { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.env { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: .25rem 1rem; padding: .85rem 1rem; }
+.env + .env { border-top: 1px solid var(--line); }
+.env-name { font-weight: 500; overflow-wrap: anywhere; }
+.env-name a { color: var(--text); text-decoration: none; }
+.env-name a:hover { text-decoration: underline; }
+.env-meta { font-size: .85rem; color: var(--muted); }
+.env-meta > * + *::before { content: " · "; color: var(--muted); }
+.pills { display: flex; flex-wrap: wrap; gap: .35rem; justify-content: flex-end; }
+.pill.ok { color: var(--ok); border-color: rgb(127 209 160 / .45); }
+.pill.warn { color: var(--warn); border-color: rgb(231 180 90 / .45); }
+.pill.accent { color: var(--accent); border-color: rgb(147 168 255 / .45); }
+
+dl.facts { display: grid; grid-template-columns: max-content 1fr; gap: .4rem 1.25rem; margin: 0; font-size: .9rem; }
+dl.facts dt { color: var(--muted); }
+dl.facts dd { margin: 0; overflow-wrap: anywhere; }
+
+@media (max-width: 44rem) {
+  .env { grid-template-columns: 1fr; }
+  .pills { justify-content: flex-start; }
+}
+</style>
+</head>
+<body>
+<header class="top"><div class="top-inner">
+<a class="brand" href="/">T3 Code <span>environments</span></a>
+<nav>
+{{with .User}}<span class="owner"><span class="owner-name">{{.}}</span><span class="avatar" aria-hidden="true">{{initial .}}</span></span>{{end}}
+</nav>
+</div></header>
+<main>
+{{end}}
+{{define "foot"}}</main>
+</body>
+</html>
+{{end}}
+
+{{define "status-pills"}}
+{{if .Suspended}}<span class="pill">Suspended</span>{{else if eq .Ready "Ready"}}<span class="pill ok">Ready</span>{{else}}<span class="pill warn">{{.Ready}}</span>{{end}}
+{{if eq .ManagedBy "UI"}}<span class="pill accent">Managed here</span>{{else}}<span class="pill">Managed by {{.ManagedBy}}</span>{{end}}
+{{end}}
+
+{{define "spec-fields"}}
+<section class="setting">
+<header>
+<h2>Access</h2>
+<p>Who can open the environment's admin page, and which T3 Code release it runs.</p>
+</header>
+<div class="fields">
+<label class="field">Owner <input name="owner" value="{{.Form.Owner}}" placeholder="{{or .Form.Name "defaults to the name"}}"><small>Authentik username; defaults to the environment name.</small></label>
+<label class="field">Channel <select name="channel">
+<option value="latest"{{if ne .Form.Channel "nightly"}} selected{{end}}>Latest</option>
+<option value="nightly"{{if eq .Form.Channel "nightly"}} selected{{end}}>Nightly</option>
+</select><small>Follows stable releases or nightly builds; updates roll out automatically.</small></label>
+<label class="field">Image <input name="image" value="{{.Form.Image}}" placeholder="operator default"><small>Must be built from the default environment image.</small></label>
+</div>
+</section>
+<section class="setting">
+<header>
+<h2>Resources</h2>
+<p>Kubernetes quantities such as <code>500m</code> or <code>2Gi</code>. Leave blank for no request or limit.</p>
+</header>
+<div class="fields">
+<label class="field">CPU request <input name="cpuRequest" value="{{.Form.CPURequest}}"></label>
+<label class="field">CPU limit <input name="cpuLimit" value="{{.Form.CPULimit}}"></label>
+<label class="field">Memory request <input name="memoryRequest" value="{{.Form.MemoryRequest}}"></label>
+<label class="field">Memory limit <input name="memoryLimit" value="{{.Form.MemoryLimit}}"></label>
+</div>
+</section>
+<section class="setting">
+<header>
+<h2>Running</h2>
+<p>Suspending scales the environment to zero and keeps its home volume.</p>
+</header>
+<label class="option"><input type="checkbox" name="suspend"{{if .Form.Suspend}} checked{{end}}><span><strong>Suspended</strong><small>Stop the environment's pod.</small></span></label>
+</section>
+{{end}}

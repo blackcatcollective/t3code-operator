@@ -1,0 +1,113 @@
+{{define "head"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>T3 Code admin</title>
+<meta name="color-scheme" content="dark">
+<style>
+{{baseCSS}}
+.top-inner, main { max-width: 80rem; }
+
+.admin { display: grid; grid-template-columns: 12rem minmax(0, 1fr); gap: 3rem; align-items: start; }
+.sidenav { position: sticky; top: 5rem; display: flex; flex-direction: column; gap: .1rem; font-size: .9rem; }
+.sidenav a { padding: .4rem .7rem; color: var(--muted); text-decoration: none; border-radius: 7px; white-space: nowrap; }
+.sidenav a:hover { color: var(--text); background: var(--surface); }
+.sidenav p { padding: 1rem .7rem .3rem; font-size: .72rem; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.sidenav p:first-child { padding-top: 0; }
+.setting { scroll-margin-top: 5rem; }
+.admin > div > .setting:first-child { border-top: 0; padding-top: 0; }
+.pair-form { display: flex; flex-direction: column; gap: .5rem; width: 100%; }
+.devices { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.device { display: grid; grid-template-columns: auto 1fr auto auto; align-items: center; gap: .25rem 1rem; padding: .85rem 1rem; }
+.device > div { min-width: 0; }
+.device + .device { border-top: 1px solid var(--line); }
+.device svg { width: 1.25rem; height: 1.25rem; color: var(--muted); }
+.device-name { font-weight: 500; overflow-wrap: anywhere; }
+.device-name .pill { margin-left: .35rem; vertical-align: .1em; }
+.device-meta { font-size: .85rem; color: var(--muted); }
+.device-meta span + span::before { content: ", "; }
+.device-time { font-size: .85rem; color: var(--muted); text-align: right; white-space: nowrap; }
+
+.copy { display: flex; gap: .5rem; }
+.copy input { font-family: var(--mono); font-size: .82rem; }
+
+.pair-layout { display: grid; grid-template-columns: minmax(0, 26rem) minmax(0, 34rem); justify-content: center; gap: 3rem 4rem; align-items: start; }
+.pairing { display: flex; flex-direction: column; align-items: center; gap: 1.25rem; text-align: center; }
+.pairing h1 { font-size: 1.6rem; letter-spacing: -.015em; }
+.qr { overflow: hidden; padding: .25rem; background: #fff; border-radius: 18px; box-shadow: 0 0 0 1px var(--line), 0 18px 48px rgb(0 0 0 / .35); }
+.qr img { display: block; width: min(16rem, 64vw); height: auto; image-rendering: pixelated; }
+.pairing .copy { width: 100%; }
+
+.welcome { display: flex; flex-direction: column; gap: 1.25rem; max-width: 32rem; margin: 2rem auto 0; }
+.welcome h1 { font-size: 1.6rem; letter-spacing: -.015em; }
+
+.steps { display: flex; flex-direction: column; gap: 1.25rem; margin: 0; padding: 0; list-style: none; counter-reset: step; }
+.steps > li { display: grid; grid-template-columns: 1.9rem 1fr; gap: .25rem .9rem; counter-increment: step; }
+.steps > li::before { content: counter(step); display: grid; place-items: center; width: 1.9rem; height: 1.9rem; grid-row: span 3; color: var(--accent); border: 1px solid var(--line); border-radius: 50%; font-weight: 600; font-size: .9rem; }
+.steps strong { font-weight: 600; }
+.steps p { color: var(--muted); font-size: .9rem; }
+.steps .commands { display: flex; flex-direction: column; gap: .5rem; margin-top: .35rem; }
+.terminal-button { display: inline-flex; align-items: center; gap: .35rem; padding: .05rem .45rem; color: var(--text); background: var(--raised); border: 1px solid var(--line); border-radius: 6px; font-size: .85rem; vertical-align: .05em; }
+.terminal-button svg { width: 1rem; height: 1rem; }
+kbd { padding: .05rem .4rem; font-family: var(--mono); font-size: .8rem; color: var(--text); background: var(--raised); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px; }
+
+@media (max-width: 56rem) {
+  .admin, .pair-layout { grid-template-columns: minmax(0, 1fr); gap: 1.5rem; }
+  .sidenav { position: static; flex-direction: row; overflow-x: auto; scrollbar-width: none; margin: 0 -1.25rem; padding: 0 1.25rem .5rem; border-bottom: 1px solid var(--line); }
+  .sidenav p { display: none; }
+}
+@media (max-width: 44rem) {
+  .device { grid-template-columns: auto 1fr; align-items: start; }
+  .device-time, .device form { grid-column: 2; }
+  .device-time { text-align: left; white-space: normal; }
+  .device .danger { margin-left: -.9rem; }
+}
+</style>
+</head>
+<body>
+<header class="top"><div class="top-inner">
+<a class="brand" href="{{.BasePath}}/">T3 Code <span>admin</span></a>
+<nav>
+<a href="/">Open T3 Code</a>
+<span class="owner"><span class="owner-name">{{.Owner}}</span><span class="avatar" aria-hidden="true">{{initial .Owner}}</span></span>
+</nav>
+</div></header>
+<main>
+{{end}}
+{{define "getting-started"}}
+<ol class="steps">
+<li>
+<strong>Open T3 Code</strong>
+<p>Use the pairing link on the device you want to work from. It signs that browser in to T3 Code.</p>
+</li>
+<li>
+<strong>Open a terminal</strong>
+<p>Click <span class="terminal-button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 15h18"/></svg>Toggle terminal drawer</span> in the T3 Code header, or press <kbd data-mod>Ctrl</kbd>+<kbd>J</kbd>, to open the terminal in the bottom pane.</p>
+</li>
+<li>
+<strong>Sign in to your agents</strong>
+<p>Run each command in that terminal and follow its prompts.</p>
+<div class="commands">
+<div class="copy"><input readonly value="claude auth login" aria-label="Claude Code sign-in command" onfocus="this.select()"><button type="button" data-copy>Copy</button></div>
+<div class="copy"><input readonly value="codex login --device-auth" aria-label="Codex sign-in command" onfocus="this.select()"><button type="button" data-copy>Copy</button></div>
+</div>
+</li>
+</ol>
+{{end}}
+{{define "foot"}}</main>
+<script>
+document.addEventListener("click", (e) => {
+  const button = e.target.closest("[data-copy]");
+  if (!button) return;
+  button.dataset.label ??= button.textContent;
+  navigator.clipboard.writeText(button.closest(".copy").querySelector("input").value).then(() => {
+    button.textContent = "Copied";
+    setTimeout(() => { button.textContent = button.dataset.label; }, 1500);
+  });
+});
+if (/Mac|iPhone|iPad/.test(navigator.userAgent)) document.querySelectorAll("[data-mod]").forEach((k) => { k.textContent = "⌘"; });
+</script>
+</body>
+</html>
+{{end}}

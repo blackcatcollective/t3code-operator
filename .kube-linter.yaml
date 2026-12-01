@@ -1,0 +1,6 @@
+---
+checks:
+  include:
+    - schema-validation
+  exclude:
+    - latest-tag

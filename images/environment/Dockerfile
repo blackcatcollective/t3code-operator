@@ -1,0 +1,90 @@
+ARG T3CODE_CHANNEL=latest
+
+FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS admin-builder
+
+WORKDIR /src
+
+COPY go.mod go.sum ./
+RUN --mount=type=cache,target=/go/pkg/mod go mod download
+
+COPY cmd/admin/ cmd/admin/
+COPY internal/admin/ internal/admin/
+COPY internal/ui/ internal/ui/
+RUN --mount=type=cache,target=/go/pkg/mod \
+  --mount=type=cache,target=/root/.cache/go-build \
+  CGO_ENABLED=0 go build -ldflags="-s -w" -o /out/t3code-admin ./cmd/admin
+
+FROM node:26.13.1-trixie-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 AS base
+
+# renovate: datasource=npm depName=@anthropic-ai/claude-code
+ARG CLAUDE_CODE_VERSION=2.1.332
+# renovate: datasource=npm depName=@openai/codex
+ARG CODEX_VERSION=0.172.0
+# renovate: datasource=github-releases depName=jdx/mise
+ARG MISE_VERSION=2026.12.0
+# renovate: datasource=github-releases depName=cli/cli
+ARG GH_VERSION=2.106.0
+
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends \
+    build-essential ca-certificates curl git jq less openssh-client procps unzip vim-tiny xz-utils \
+  && rm -rf /var/lib/apt/lists/*
+
+RUN set -eux; \
+  archive="gh_${GH_VERSION}_linux_amd64.tar.gz"; \
+  base="https://github.com/cli/cli/releases/download/v${GH_VERSION}"; \
+  cd /tmp; \
+  curl -fsSLO "${base}/${archive}"; \
+  curl -fsSLO "${base}/gh_${GH_VERSION}_checksums.txt"; \
+  grep " ${archive}\$" "gh_${GH_VERSION}_checksums.txt" | sha256sum -c -; \
+  tar -xzf "${archive}" -C /usr/local --strip-components=1 "gh_${GH_VERSION}_linux_amd64/bin/gh"; \
+  rm -f "${archive}" "gh_${GH_VERSION}_checksums.txt"; \
+  gh --version
+
+RUN curl -fsSL https://mise.run | MISE_VERSION="v${MISE_VERSION}" MISE_INSTALL_PATH=/usr/local/bin/mise sh \
+  && mise --version
+
+RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@openai/codex@${CODEX_VERSION}" \
+  && npm cache clean --force
+
+# GitHub's published host keys (https://api.github.com/meta), trusted system-wide so git over SSH needs no prompt.
+COPY --chmod=0644 images/environment/ssh_known_hosts /etc/ssh/ssh_known_hosts
+COPY --chmod=0755 images/environment/entrypoint.sh /usr/local/bin/t3code-entrypoint
+
+# Each channel pins its own release in its own stage, so bumping one leaves the other image's layers untouched.
+FROM base AS channel-latest
+# renovate: datasource=github-releases depName=pingdotgg/t3code
+ARG T3CODE_LATEST_VERSION=0.1.13
+ENV T3CODE_VERSION=${T3CODE_LATEST_VERSION}
+
+FROM base AS channel-nightly
+# renovate: datasource=github-releases depName=pingdotgg/t3code
+ARG T3CODE_NIGHTLY_VERSION=0.1.14-nightly.20261127.5319
+ENV T3CODE_VERSION=${T3CODE_NIGHTLY_VERSION}
+
+FROM channel-${T3CODE_CHANNEL}
+
+# The T3 runtime lives outside $HOME so the home volume mount cannot shadow it.
+RUN set -eux; \
+  archive="t3-${T3CODE_VERSION}-linux-x64.tar.gz"; \
+  base="https://github.com/pingdotgg/t3code/releases/download/v${T3CODE_VERSION}"; \
+  cd /tmp; \
+  curl -fsSLO "${base}/${archive}"; \
+  curl -fsSLO "${base}/SHA256SUMS"; \
+  grep " \*\{0,1\}${archive}\$" SHA256SUMS | sha256sum -c -; \
+  mkdir -p /opt/t3; \
+  tar -xzf "${archive}" -C /opt/t3 --strip-components=1; \
+  ln -s /opt/t3/t3 /usr/local/bin/t3; \
+  rm -f "${archive}" SHA256SUMS; \
+  t3 --version
+
+COPY --from=admin-builder /out/t3code-admin /usr/local/bin/t3code-admin
+
+ENV HOME=/home/node \
+  PATH=/home/node/.local/bin:/home/node/.local/share/mise/shims:$PATH
+
+USER node
+WORKDIR /home/node
+EXPOSE 3773
+
+ENTRYPOINT ["/usr/local/bin/t3code-entrypoint"]

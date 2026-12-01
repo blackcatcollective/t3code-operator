@@ -1,0 +1,6 @@
+---
+misconfigurations:
+  - id: KSV-0056
+    statement: "Operator provisions per-user namespaces and must manage Services cluster-wide"
+    paths:
+      - deploy/rbac/role.yaml

@@ -1,0 +1,23 @@
+{{template "head" .}}
+<div class="page-head">
+<h1>New environment</h1>
+</div>
+{{with .Error}}<p class="callout error">{{.}}</p>{{end}}
+<form method="post" action="/new">
+<section class="setting">
+<header>
+<h2>Environment</h2>
+<p>The name becomes the hostname and the namespace suffix. Storage can't be changed later.</p>
+</header>
+<div class="stack">
+<label class="field">Name <input name="name" value="{{.Form.Name}}" required pattern="[a-z0-9]([\-a-z0-9]*[a-z0-9])?" maxlength="52"><small>Lowercase letters, digits, and dashes.</small></label>
+<div class="fields">
+<label class="field">Storage size <input name="storageSize" value="{{.Form.StorageSize}}" placeholder="50Gi"></label>
+<label class="field">Storage class <input name="storageClass" value="{{.Form.StorageClass}}" placeholder="cluster default"></label>
+</div>
+</div>
+</section>
+{{template "spec-fields" .}}
+<div class="actions"><button class="primary" type="submit">Create environment</button></div>
+</form>
+{{template "foot"}}
