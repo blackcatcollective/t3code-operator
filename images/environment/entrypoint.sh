@@ -12,7 +12,8 @@ fi
 mkdir -p "$HOME/src"
 
 # Installs T3CODE_AGENT_PACKAGES (npm specs) into the home volume once per distinct list, so restarts reuse them and
-# a new pin in the image upgrades them. A failed install retries on the next start without blocking T3 Code.
+# a new pin in the image upgrades them. It runs in the background so a slow registry never delays T3 Code, and a
+# failed install retries on the next start.
 install_agents() {
   [ -n "${T3CODE_AGENT_PACKAGES:-}" ] || return 0
   prefix="$HOME/.local/share/t3code/agents"
@@ -28,7 +29,7 @@ install_agents() {
     echo "warning: agent CLI install failed; retrying on next start" >&2
   fi
 }
-install_agents
+install_agents &
 
 # t3 serve never bootstraps a project from its cwd; without one the sidebar and terminal stay unreachable.
 seeded="$HOME/.t3/.src-project-seeded"
