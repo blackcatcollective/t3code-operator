@@ -55,7 +55,8 @@ func TestParseOptionsDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o.env.DefaultImage != defaultEnvironmentImage || o.env.NightlyImage != defaultNightlyEnvironmentImage {
+	if o.env.DefaultImage != "ghcr.io/tecnobrat/t3code-operator/environment:latest" ||
+		o.env.NightlyImage != "ghcr.io/tecnobrat/t3code-operator/environment-nightly:latest" {
 		t.Errorf("images = %q, %q", o.env.DefaultImage, o.env.NightlyImage)
 	}
 	if o.env.UserHeader != "X-Forwarded-User" || o.env.GroupsHeader != "X-Forwarded-Groups" || o.groupsSeparator != "," {

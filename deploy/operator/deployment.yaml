@@ -24,8 +24,6 @@ spec:
         app.kubernetes.io/component: controller
     spec:
       serviceAccountName: t3code-operator
-      nodeSelector:
-        kubernetes.io/arch: amd64
       securityContext:
         runAsNonRoot: true
         seccompProfile:

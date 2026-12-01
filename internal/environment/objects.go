@@ -92,7 +92,6 @@ func podSpec(env *t3codev1alpha1.T3Environment, cfg Config) corev1.PodSpec {
 		// Service links would inject T3CODE_PORT=tcp://... for the `t3code` Service, which T3 Code reads as its port.
 		EnableServiceLinks: ptr.To(false),
 		ImagePullSecrets:   pullSecrets,
-		NodeSelector:       map[string]string{"kubernetes.io/arch": "amd64"},
 		SecurityContext: &corev1.PodSecurityContext{
 			RunAsNonRoot: ptr.To(true),
 			RunAsUser:    ptr.To(int64(UserID)),
