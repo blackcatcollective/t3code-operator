@@ -6,6 +6,7 @@ pkg:
 scan:
   skip-dirs:
     - ".claude/worktrees"
+    - "dist"
     - ".venv"
     - "node_modules"
   skip-files:

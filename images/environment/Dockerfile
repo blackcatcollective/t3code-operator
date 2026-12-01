@@ -1,6 +1,6 @@
 ARG T3CODE_CHANNEL=latest
 
-FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS admin-builder
+FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS admin-builder
 
 WORKDIR /src
 
@@ -10,9 +10,10 @@ RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY cmd/admin/ cmd/admin/
 COPY internal/admin/ internal/admin/
 COPY internal/ui/ internal/ui/
+ARG TARGETOS TARGETARCH
 RUN --mount=type=cache,target=/go/pkg/mod \
   --mount=type=cache,target=/root/.cache/go-build \
-  CGO_ENABLED=0 go build -ldflags="-s -w" -o /out/t3code-admin ./cmd/admin
+  CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH go build -ldflags="-s -w" -o /out/t3code-admin ./cmd/admin
 
 FROM node:26.13.1-trixie-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2f4a029248184b8e020be5 AS base
 
@@ -32,14 +33,15 @@ RUN apt-get update \
     build-essential ca-certificates curl git jq less openssh-client procps unzip vim-tiny xz-utils \
   && rm -rf /var/lib/apt/lists/*
 
+ARG TARGETARCH
 RUN set -eux; \
-  archive="gh_${GH_VERSION}_linux_amd64.tar.gz"; \
+  archive="gh_${GH_VERSION}_linux_${TARGETARCH}.tar.gz"; \
   base="https://github.com/cli/cli/releases/download/v${GH_VERSION}"; \
   cd /tmp; \
   curl -fsSLO "${base}/${archive}"; \
   curl -fsSLO "${base}/gh_${GH_VERSION}_checksums.txt"; \
   grep " ${archive}\$" "gh_${GH_VERSION}_checksums.txt" | sha256sum -c -; \
-  tar -xzf "${archive}" -C /usr/local --strip-components=1 "gh_${GH_VERSION}_linux_amd64/bin/gh"; \
+  tar -xzf "${archive}" -C /usr/local --strip-components=1 "gh_${GH_VERSION}_linux_${TARGETARCH}/bin/gh"; \
   rm -f "${archive}" "gh_${GH_VERSION}_checksums.txt"; \
   gh --version
 
@@ -62,10 +64,13 @@ ARG T3CODE_NIGHTLY_VERSION=0.1.14-nightly.20261127.5319
 ENV T3CODE_VERSION=${T3CODE_NIGHTLY_VERSION}
 
 FROM channel-${T3CODE_CHANNEL}
+ARG TARGETARCH
 
-# The T3 runtime lives outside $HOME so the home volume mount cannot shadow it.
+# The T3 runtime lives outside $HOME so the home volume mount cannot shadow it. Its release archive omits the MIT
+# license, which redistribution must carry.
 RUN set -eux; \
-  archive="t3-${T3CODE_VERSION}-linux-x64.tar.gz"; \
+  case "$TARGETARCH" in amd64) arch=x64 ;; arm64) arch=arm64 ;; *) echo "unsupported arch $TARGETARCH" >&2; exit 1 ;; esac; \
+  archive="t3-${T3CODE_VERSION}-linux-${arch}.tar.gz"; \
   base="https://github.com/pingdotgg/t3code/releases/download/v${T3CODE_VERSION}"; \
   cd /tmp; \
   curl -fsSLO "${base}/${archive}"; \
@@ -75,6 +80,7 @@ RUN set -eux; \
   tar -xzf "${archive}" -C /opt/t3 --strip-components=1; \
   ln -s /opt/t3/t3 /usr/local/bin/t3; \
   rm -f "${archive}" SHA256SUMS; \
+  curl -fsSL "https://raw.githubusercontent.com/pingdotgg/t3code/v${T3CODE_VERSION}/LICENSE" -o /opt/t3/LICENSE; \
   t3 --version
 
 COPY --from=admin-builder /out/t3code-admin /usr/local/bin/t3code-admin

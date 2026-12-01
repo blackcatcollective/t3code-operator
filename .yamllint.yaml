@@ -3,6 +3,7 @@ extends: default
 
 ignore: |
   .claude/
+  dist/
   deploy/crd/t3code.tecnobrat.com_t3environments.yaml
   deploy/rbac/role.yaml
 

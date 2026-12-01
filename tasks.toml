@@ -122,6 +122,13 @@ run = [
   "go build -o bin/t3code-operator ./cmd/operator",
 ]
 
+["release:manifest"]
+description = "Render the install manifest attached to each release"
+run = [
+  "mkdir -p dist",
+  "kustomize build deploy > dist/install.yaml",
+]
+
 [check]
 description = "Run exactly what CI runs: every linter, coverage tests, the build, and security scans"
 depends = ["lint", "test:coverage", "build", "scan"]

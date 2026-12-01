@@ -22,10 +22,10 @@ import (
 	"github.com/tecnobrat/t3code-operator/internal/webadmin"
 )
 
-const (
-	defaultEnvironmentImage        = "ghcr.io/tecnobrat/t3code-operator/environment:latest"
-	defaultNightlyEnvironmentImage = "ghcr.io/tecnobrat/t3code-operator/environment-nightly:latest"
-)
+const imageRepository = "ghcr.io/tecnobrat/t3code-operator/"
+
+// version is the release this binary was built from; the default environment images use the same tag.
+var version = "latest"
 
 type options struct {
 	env             environment.Config
@@ -66,8 +66,8 @@ func (c *cidrsFlag) Set(v string) error {
 func parseOptions(args []string, getenv func(string) string) (options, error) {
 	o := options{env: environment.Config{RouteAnnotations: map[string]string{}}}
 	fs := flag.NewFlagSet("t3code-operator", flag.ContinueOnError)
-	fs.StringVar(&o.env.DefaultImage, "environment-image", defaultEnvironmentImage, "Environment image for the latest channel")
-	fs.StringVar(&o.env.NightlyImage, "environment-nightly-image", defaultNightlyEnvironmentImage, "Environment image for the nightly channel")
+	fs.StringVar(&o.env.DefaultImage, "environment-image", imageRepository+"environment:"+version, "Environment image for the latest channel")
+	fs.StringVar(&o.env.NightlyImage, "environment-nightly-image", imageRepository+"environment-nightly:"+version, "Environment image for the nightly channel")
 	fs.StringVar(&o.env.HostnameSuffix, "hostname-suffix", "", "Appended to the environment name to form its hostname, e.g. .t3.example.com")
 	fs.StringVar(&o.env.GatewayName, "gateway-name", "", "Gateway that environment HTTPRoutes attach to")
 	fs.StringVar(&o.env.GatewayNamespace, "gateway-namespace", "", "Namespace of that Gateway")

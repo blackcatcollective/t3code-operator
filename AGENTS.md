@@ -21,8 +21,8 @@ environment (only then does it need the Traefik CRD), and `--route-annotation` s
 environment route.
 
 Layout: `api/v1alpha1` (types; markers drive generated CRD/RBAC), `internal/environment` (pure object builders),
-`internal/controller` (reconciler + envtest suite), `cmd/operator`, `internal/webadmin` (operator web admin,
-behind forwardAuth except `GET /healthz`), `cmd/admin` + `internal/admin` (admin sidecar),
+`internal/controller` (reconciler + envtest suite), `cmd/operator`, `internal/webadmin` (operator web admin, trusting
+the same identity headers except on `GET /healthz`), `cmd/admin` + `internal/admin` (admin sidecar),
 `internal/ui` (stylesheet and template helpers both admin UIs embed), `deploy/` (the generic kustomize install base),
 `examples/` (overlays for optional integrations),
 `images/environment` (the per-user environment image, built once per `spec.channel`: `environment` from the stable
@@ -63,8 +63,8 @@ mise run check
   every task that runs Go depends on it, and it skips itself while `go.mod` and `go.sum` are unchanged.
 - Task names are verbs (`deps`, `format`, `lint`, `test`, `build`, `scan`, `check`) with one-level `<verb>:<thing>`
   pieces (`lint:tasks`, `lint:modules`, `lint:generated`, `lint:go`, `lint:yaml`, `lint:actions`, `lint:shell`,
-  `lint:kustomize`, `lint:kubernetes`, `scan:deps-config`, `scan:secrets`) and the `test:coverage` variant. A verb
-  runs all of its pieces; `check` runs `lint`, `test:coverage`, `build` and `scan`.
+  `lint:kustomize`, `lint:kubernetes`, `scan:deps-config`, `scan:secrets`, `release:manifest`) and the
+  `test:coverage` variant. A verb runs all of its pieces; `check` runs `lint`, `test:coverage`, `build` and `scan`.
 - `mise.lock` references uv lock sidecars under `.mise/locks/` for uvx-backed tools (yamllint). They are part of
   the lockfile: commit them alongside `mise.lock`, and regenerate both with `mise lock`. CI's
   `mise install --locked` fails without them.
@@ -87,6 +87,16 @@ CI also builds every image without pushing, in parallel `Build (image: …)` job
 which only `main` writes. Branch protection requires the `Check` job, the CI version of `mise run check`: it only
 aggregates the other jobs and fails if any of them did not succeed; keep that name when renaming or adding jobs, and
 add every new job to its `needs`.
+
+### Releases
+
+`.github/workflows/release-please.yaml` runs release-please on every push to `main`. It uses the
+`RELEASE_GITHUB_TOKEN` secret so the release PR it opens triggers CI. Merging that PR creates the tag and release,
+and the same workflow then publishes the three images to `ghcr.io/<owner>/t3code-operator/` for amd64 and arm64
+(tagged with the version, `<major>.<minor>` and `latest`, with provenance attestations) and attaches
+`dist/install.yaml` from `mise run release:manifest`. release-please also bumps the image tags in
+`deploy/kustomization.yaml` (the `x-release-please-version` markers), and the operator build embeds the version so
+its default environment images match. Never merge the release PR on someone else's behalf; a human merges it.
 
 ## Commands
 
@@ -146,6 +156,6 @@ the code instead.
 
 ## Forbidden
 
-- Introducing Helm, pre-commit hooks, docker-compose, or OSS release boilerplate.
+- Introducing Helm, pre-commit hooks, or docker-compose.
 - Logging or persisting credentials.
 - Rewriting history unless explicitly instructed: no force-push, no amend, no rebasing away user work.

@@ -1,9 +1,109 @@
 # t3code-operator
 
-Kubernetes operator that provisions per-user [T3 Code](https://t3.codes) environments. Declare a custom resource
-for a user and the operator reconciles a complete T3 Code environment for them.
+A Kubernetes operator that gives each user their own [T3 Code](https://t3.codes) environment. You create a
+`T3Environment` for a user, and the operator provisions a persistent home volume, a pod running T3 Code, and a route
+at `https://<name><hostname-suffix>`.
 
-## Usage
+> This is a community project. It is not affiliated with, endorsed by, or supported by the T3 Code authors.
+> "T3 Code" refers to their product; this repository only provides a way to run it on Kubernetes.
+
+## How it works
+
+Each `T3Environment` named `<name>` reconciles into the namespace `t3code-env-<name>`:
+
+- **Home volume:** a `PersistentVolumeClaim` mounted at `/home/node`. It holds the user's code, tools and agent
+  logins, and is kept when the environment is deleted.
+- **Pod:** a single-replica Deployment that runs two containers from the environment image:
+  - `t3 serve`, the T3 Code web app, at `/`. It is protected by T3 Code's own device pairing.
+  - `t3code-admin`, a small admin page at `/_admin`. The environment's owner uses it to create pairing links (with QR
+    codes), revoke paired devices, and set up git (identity, GitHub over SSH or HTTPS).
+- **Service and HTTPRoute:** a Service, and a Gateway API HTTPRoute that attaches to your Gateway.
+- **NetworkPolicy:** admits traffic only from the sources you configure, such as your gateway's namespace or your load
+  balancer's subnet.
+
+The operator also serves a **web admin** for creating and editing environments. It only edits environments it created
+itself, which carry the label `app.kubernetes.io/managed-by: t3code-admin`. Environments managed with GitOps or
+`kubectl` are shown read-only.
+
+### Agent CLIs
+
+The environment image includes T3 Code, [mise](https://mise.jdx.dev), the GitHub CLI and common build tools. It does
+**not** include Claude Code or Codex, because their licenses don't allow redistribution. The image only pins their
+versions. On first start, the container installs them into the home volume in the background, so T3 Code is
+available immediately. Restarts reuse the installed CLIs, and a new image version with newer pins upgrades them.
+
+To change what gets installed, set `T3CODE_AGENT_PACKAGES` on the environment image to a space-separated list of npm
+package specs. Set it to an empty string to skip the install.
+
+## Prerequisites
+
+- **Kubernetes** with a default StorageClass, or a StorageClass you name per environment.
+- **[Gateway API](https://gateway-api.sigs.k8s.io/)** CRDs and a Gateway for the environment routes.
+- **A CNI that enforces NetworkPolicy.** Without it, environment pods are reachable from anywhere in the cluster.
+- **An authentication layer in front of the Gateway** that logs users in and sets identity headers. Examples are a
+  load balancer with OIDC, or a forwardAuth proxy such as oauth2-proxy. See [Security model](#security-model).
+- **Traefik CRDs**, only if you use `--traefik-forward-auth-url`.
+
+## Install
+
+Each [release](https://github.com/tecnobrat/t3code-operator/releases) publishes multi-arch images (amd64 and arm64)
+to GHCR, with build provenance attestations:
+
+- `ghcr.io/tecnobrat/t3code-operator/operator`
+- `ghcr.io/tecnobrat/t3code-operator/environment`
+- `ghcr.io/tecnobrat/t3code-operator/environment-nightly`
+
+Each release also attaches an `install.yaml` with the namespace, CRD, RBAC and operator, pinned to that release's
+images.
+
+The install manifests contain example values (`.t3.example.com`, a Gateway named `gateway` in `gateway-system`, and
+the admin group `t3code-admins`). Override them with a kustomization that uses the release as its base:
+
+```yaml
+# kustomization.yaml
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - https://github.com/tecnobrat/t3code-operator//deploy?ref=v0.1.0 # pick a release tag
+
+patches:
+  - target:
+      kind: Deployment
+      name: t3code-operator
+    patch: |-
+      - op: replace
+        path: /spec/template/spec/containers/0/args/2
+        value: --hostname-suffix=.t3.mycompany.dev
+      - op: replace
+        path: /spec/template/spec/containers/0/args/3
+        value: --gateway-name=internal
+      - op: replace
+        path: /spec/template/spec/containers/0/args/4
+        value: --gateway-namespace=gateway-infra
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --user-header=X-Auth-Request-User
+  - target:
+      kind: HTTPRoute
+      name: t3code-operator-web
+    patch: |-
+      - op: replace
+        path: /spec/hostnames/0
+        value: t3.mycompany.dev
+```
+
+```sh
+kubectl apply -k .
+```
+
+The web admin's own HTTPRoute (`t3code-operator-web`) and NetworkPolicy are part of the base. Patch them to match
+your Gateway and the namespace your gateway's proxies run in.
+
+[`examples/traefik-forwardauth`](examples/traefik-forwardauth) is a complete overlay for Traefik with forwardAuth. It
+adds a Middleware and attaches it to the web admin route.
+
+## Create an environment
 
 ```yaml
 apiVersion: t3code.tecnobrat.com/v1alpha1
@@ -11,39 +111,86 @@ kind: T3Environment
 metadata:
   name: alice
 spec:
+  owner: alice@example.com # defaults to the name; must match the username in --user-header
+  channel: latest # or nightly
+  storage:
+    size: 50Gi # the default; immutable after creation
   resources:
     requests:
       cpu: "1"
       memory: 2Gi
 ```
 
-The environment comes up at `https://alice.t3.example.com`, protected by T3 Code's own pairing. To pair a new browser
-or device, open `https://alice.t3.example.com/_admin` (behind forwardAuth) and create a pairing link or scan its QR
-code. The
-admin page also lists and revokes paired devices, and sets up git: your name and email, GitHub over SSH (it can
-generate `~/.ssh/id_ed25519` and shows the public key to add to GitHub) or over HTTPS through `gh`. It writes only
-`~/.config/t3code/gitconfig`, which it includes from your global git config. Only the forwardAuth user whose username matches the `T3Environment`
-name gets in; set `spec.owner` to allow a different username.
+The environment comes up at `https://alice<hostname-suffix>`. To pair a browser or device, open `/_admin` on that
+host and create a pairing link or scan its QR code. Then sign in to your agents from the T3 Code terminal (for
+example `claude`, `codex login`, `gh auth login`). Credentials persist on the home volume.
 
-Then sign in to your agents from the T3 Code terminal (`claude auth login`, `codex login`, `gh auth login`); the
-credentials persist on the home volume. `spec.suspend: true` stops the pod and keeps the data. Deleting the
-`T3Environment` keeps namespace `t3code-env-<name>` and its volume; re-creating it with the same name reuses them.
-Delete the namespace to discard the data.
+- `spec.suspend: true` scales the environment to zero and keeps its data.
+- Deleting a `T3Environment` keeps its namespace and volume. Re-creating it with the same name reuses them; delete
+  the namespace to discard the data.
+- `spec.channel` follows the newest stable (`latest`) or nightly (`nightly`) T3 Code release that the operator's
+  environment images ship. `spec.image` overrides the image entirely; it must be built from the environment image.
 
-`spec.channel` picks the T3 Code release an environment follows: `latest` (the default) runs the newest stable
-release and `nightly` runs the newest nightly build. Renovate bumps each channel's pin in
-`images/environment/Dockerfile` as upstream publishes, and the rebuilt image rolls every environment on that channel.
-`spec.image` overrides the channel with a specific image.
+## Configuration
 
-## Toolchain
+Operator flags:
 
-This repo uses [mise](https://mise.jdx.dev) to manage tool and runtime versions; `mise.toml` is the source of truth
-(kept current by Renovate). With mise activated in your shell the pinned tools are available on `cd`. Run
-`mise install` to provision them, then `mise run deps` to download the Go modules.
+| Flag | Default | Description |
+|---|---|---|
+| `--hostname-suffix` | required | Appended to the environment name to form its hostname, such as `.t3.example.com` |
+| `--gateway-name`, `--gateway-namespace` | required | The Gateway that environment routes attach to |
+| `--admin-group` (or `ADMIN_GROUP`) | required | Group allowed into the web admin |
+| `--user-header` | `X-Forwarded-User` | Request header with the authenticated username |
+| `--groups-header` | `X-Forwarded-Groups` | Request header with the user's groups |
+| `--groups-separator` | `,` | Separator between groups in `--groups-header` |
+| `--ingress-namespace` | `--gateway-namespace` | Namespace allowed to reach environment pods |
+| `--ingress-cidr` | none | CIDR allowed to reach environment pods, such as a load balancer subnet. Repeatable. If only CIDRs are set, the namespace default is dropped. |
+| `--traefik-forward-auth-url` | off | Create a Traefik forwardAuth Middleware per environment that calls this address, and attach it to `/_admin` |
+| `--route-annotation key=value` | none | Annotation added to every environment HTTPRoute. `{url}` expands to the environment URL. Repeatable. |
+| `--environment-image`, `--environment-nightly-image` | the operator's release | Environment images for the `latest` and `nightly` channels |
+| `--image-pull-secret` | none | Pull secret for environment pods |
+| `--web-bind-address` | `:8082` | Web admin address |
+| `--metrics-bind-address`, `--health-probe-bind-address` | `:8080`, `:8081` | Metrics and probe addresses |
 
-Before opening a pull request, run `mise run format` to regenerate and format sources, then `mise run check`, which
-runs exactly what CI runs: `lint`, `test:coverage`, `build` and `scan`. CI's jobs call the same verbs and pieces from
-`tasks.toml`, and its `Check` job passes only when every other job in the `CI` workflow succeeded. For focused work,
-run a verb or piece directly, e.g. `mise run lint`, `mise run lint:go` or `mise run test`.
+For example, behind an AWS Application Load Balancer that authenticates with OIDC, set `--user-header` to
+`x-amzn-oidc-identity`, or to a header your setup derives from the ALB's claims, and `--ingress-cidr` to the ALB's
+subnets.
 
-See `AGENTS.md` for repo rules.
+## Security model
+
+Each environment runs AI coding agents with a shell, network access and the user's credentials. Treat it like that
+user's workstation, and anyone who can reach its admin page as able to act as that user.
+
+- **The identity headers are the trust boundary.** `/_admin` and the web admin believe whatever username and groups
+  arrive in `--user-header` and `--groups-header`. Your auth layer must set those headers itself and remove any
+  client-supplied copies. Never expose the pods or the operator's web port without it.
+- **NetworkPolicy keeps everything else out.** Each environment's NetworkPolicy only admits `--ingress-namespace` and
+  `--ingress-cidr`, and the operator's NetworkPolicy only admits the gateway namespace to the web admin. Both need a
+  CNI that enforces NetworkPolicy. Egress is not restricted.
+- **T3 Code itself is protected by pairing.** `/` only accepts paired devices, and pairing links come from `/_admin`.
+  Revoke lost devices there.
+- **The web admin can create environments for anyone.** Keep `--admin-group` small.
+- **Pod hardening is not isolation.** Pods run as non-root under the `restricted` Pod Security Standard, with no
+  service account token. They are not a sandbox against a determined user on the same node.
+- **The operator's permissions are cluster-wide.** It creates namespaces and manages Services, Deployments, PVCs,
+  NetworkPolicies and HTTPRoutes in them.
+
+Report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+
+## Development
+
+This repo uses [mise](https://mise.jdx.dev) for its toolchain and tasks. `mise.toml` is the source of truth for tool
+versions. Run `mise install`, then:
+
+```sh
+mise run format   # regenerate CRD/RBAC/deepcopy and format sources
+mise run check    # everything CI runs: lint, tests with coverage, build, security scans
+```
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for how to propose changes, and [AGENTS.md](AGENTS.md) for the repository's
+working rules.
+
+## License
+
+[Apache-2.0](LICENSE). The environment image also contains third-party software under its own licenses, including T3
+Code (MIT, at `/opt/t3/LICENSE` in the image).

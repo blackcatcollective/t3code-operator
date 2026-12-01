@@ -15,8 +15,8 @@ configurations:
 
 images:
   - name: ghcr.io/tecnobrat/t3code-operator/operator
-    newTag: latest
+    newTag: 0.0.0 # x-release-please-version
   - name: ghcr.io/tecnobrat/t3code-operator/environment
-    newTag: latest
+    newTag: 0.0.0 # x-release-please-version
   - name: ghcr.io/tecnobrat/t3code-operator/environment-nightly
-    newTag: latest
+    newTag: 0.0.0 # x-release-please-version
