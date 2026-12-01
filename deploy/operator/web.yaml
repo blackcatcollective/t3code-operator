@@ -18,7 +18,35 @@ spec:
       targetPort: web
       protocol: TCP
 ---
-# The web admin trusts identity headers, so nothing may reach it until an overlay admits the auth layer in front.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: t3code-operator-web
+  labels:
+    app.kubernetes.io/name: t3code-operator
+    app.kubernetes.io/instance: t3code-operator
+    app.kubernetes.io/component: web-admin
+spec:
+  parentRefs:
+    - name: gateway
+      namespace: gateway-system
+  hostnames:
+    - t3.example.com
+  rules:
+    # Exact matches take precedence over the catch-all below, so an auth filter added there never gates this path.
+    - matches:
+        - path:
+            type: Exact
+            value: /healthz
+          method: GET
+      backendRefs:
+        - name: t3code-operator-web
+          port: 80
+    - backendRefs:
+        - name: t3code-operator-web
+          port: 80
+---
+# The web admin trusts identity headers, so only the gateway may reach it.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -36,6 +64,12 @@ spec:
   policyTypes:
     - Ingress
   ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: gateway-system
+      ports:
+        - port: web
     - ports:
         - port: metrics
         - port: probes
