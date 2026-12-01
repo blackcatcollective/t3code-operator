@@ -12,26 +12,29 @@ import (
 )
 
 type Config struct {
-	Owner    string
-	BaseURL  string
-	BasePath string
-	Listen   string
-	BaseDir  string
-	Home     string
+	Owner      string
+	UserHeader string
+	BaseURL    string
+	BasePath   string
+	Listen     string
+	BaseDir    string
+	Home       string
 }
 
 func ConfigFromEnv(getenv func(string) string) (Config, error) {
 	cfg := Config{
-		Owner:    getenv("T3CODE_ADMIN_OWNER"),
-		BaseURL:  getenv("T3CODE_ADMIN_BASE_URL"),
-		BasePath: getenv("T3CODE_ADMIN_BASE_PATH"),
-		Listen:   getenv("T3CODE_ADMIN_LISTEN"),
-		BaseDir:  getenv("T3CODE_ADMIN_T3_BASE_DIR"),
-		Home:     getenv("HOME"),
+		Owner:      getenv("T3CODE_ADMIN_OWNER"),
+		UserHeader: getenv("T3CODE_ADMIN_USER_HEADER"),
+		BaseURL:    getenv("T3CODE_ADMIN_BASE_URL"),
+		BasePath:   getenv("T3CODE_ADMIN_BASE_PATH"),
+		Listen:     getenv("T3CODE_ADMIN_LISTEN"),
+		BaseDir:    getenv("T3CODE_ADMIN_T3_BASE_DIR"),
+		Home:       getenv("HOME"),
 	}
 	var errs []error
 	for _, required := range []struct{ name, value string }{
 		{"T3CODE_ADMIN_OWNER", cfg.Owner},
+		{"T3CODE_ADMIN_USER_HEADER", cfg.UserHeader},
 		{"T3CODE_ADMIN_BASE_URL", cfg.BaseURL},
 		{"T3CODE_ADMIN_BASE_PATH", cfg.BasePath},
 		{"T3CODE_ADMIN_LISTEN", cfg.Listen},
@@ -54,7 +57,7 @@ func (c Config) KeyComment() string {
 }
 
 func Run(ctx context.Context, ln net.Listener, cfg Config, t3 T3, git Git, log *slog.Logger) error {
-	server := &Server{Owner: cfg.Owner, BasePath: cfg.BasePath, T3: t3, Git: git, Log: log}
+	server := &Server{Owner: cfg.Owner, UserHeader: cfg.UserHeader, BasePath: cfg.BasePath, T3: t3, Git: git, Log: log}
 	srv := &http.Server{Handler: server.Handler(), ReadHeaderTimeout: 10 * time.Second}
 
 	errc := make(chan error, 1)

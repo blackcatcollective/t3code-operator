@@ -13,6 +13,8 @@ import (
 	"time"
 )
 
+const testUserHeader = "X-Auth-User"
+
 type fakeT3 struct {
 	pairing  Pairing
 	label    string
@@ -63,7 +65,7 @@ func newTestServer(t3 *fakeT3) http.Handler {
 }
 
 func newTestServerWithGit(t3 *fakeT3, git *fakeGit) http.Handler {
-	s := &Server{Owner: "alice", BasePath: "/_admin", T3: t3, Git: git, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	s := &Server{Owner: "alice", UserHeader: testUserHeader, BasePath: "/_admin", T3: t3, Git: git, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	return s.Handler()
 }
 
@@ -75,7 +77,7 @@ func doForm(h http.Handler, method, path, user string, form url.Values) *httptes
 	req := httptest.NewRequest(method, path, strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	if user != "" {
-		req.Header.Set(UserHeader, user)
+		req.Header.Set(testUserHeader, user)
 	}
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -111,7 +113,7 @@ func TestRejectsCrossOriginPosts(t *testing.T) {
 	for _, site := range []string{"cross-site", "same-site"} {
 		req := httptest.NewRequest(http.MethodPost, "/_admin/git/identity", strings.NewReader("name=Mallory"))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.Header.Set(UserHeader, "alice")
+		req.Header.Set(testUserHeader, "alice")
 		req.Header.Set("Sec-Fetch-Site", site)
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
@@ -203,7 +205,7 @@ func TestIndexSkipsOnboarding(t *testing.T) {
 	}
 
 	req := httptest.NewRequest(http.MethodGet, "/_admin/", nil)
-	req.Header.Set(UserHeader, "alice")
+	req.Header.Set(testUserHeader, "alice")
 	req.AddCookie(cookies[0])
 	next := httptest.NewRecorder()
 	h.ServeHTTP(next, req)

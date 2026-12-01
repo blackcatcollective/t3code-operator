@@ -17,7 +17,6 @@ import (
 )
 
 const (
-	UserHeader = "X-authentik-username"
 	cliTimeout = 30 * time.Second
 
 	skipSetupCookie    = "t3code-admin-skip-setup"
@@ -33,11 +32,12 @@ var templates = template.Must(template.New("").Funcs(ui.Funcs()).Funcs(template.
 }).ParseFS(templateFS, "templates/*.html"))
 
 type Server struct {
-	Owner    string
-	BasePath string
-	T3       T3
-	Git      Git
-	Log      *slog.Logger
+	Owner      string
+	UserHeader string
+	BasePath   string
+	T3         T3
+	Git        Git
+	Log        *slog.Logger
 }
 
 func (s *Server) Handler() http.Handler {
@@ -60,7 +60,7 @@ func (s *Server) Handler() http.Handler {
 
 func (s *Server) requireOwner(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get(UserHeader) != s.Owner {
+		if r.Header.Get(s.UserHeader) != s.Owner {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}

@@ -62,7 +62,7 @@ dl.facts dd { margin: 0; overflow-wrap: anywhere; }
 <p>Who can open the environment's admin page, and which T3 Code release it runs.</p>
 </header>
 <div class="fields">
-<label class="field">Owner <input name="owner" value="{{.Form.Owner}}" placeholder="{{or .Form.Name "defaults to the name"}}"><small>Authentik username; defaults to the environment name.</small></label>
+<label class="field">Owner <input name="owner" value="{{.Form.Owner}}" placeholder="{{or .Form.Name "defaults to the name"}}"><small>Username from your auth provider; defaults to the environment name.</small></label>
 <label class="field">Channel <select name="channel">
 <option value="latest"{{if ne .Form.Channel "nightly"}} selected{{end}}>Latest</option>
 <option value="nightly"{{if eq .Form.Channel "nightly"}} selected{{end}}>Nightly</option>

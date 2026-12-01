@@ -1,0 +1,34 @@
+---
+# Exposes the web admin and every environment's /_admin page through Traefik, with a forwardAuth service
+# (for example oauth2-proxy or an identity provider's outpost) that sets X-Forwarded-User and X-Forwarded-Groups.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+resources:
+  - ../../deploy
+  - web-admin.yaml
+
+patches:
+  - target:
+      kind: Deployment
+      name: t3code-operator
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --traefik-forward-auth-url=http://forward-auth.auth.svc.cluster.local/verify
+      - op: add
+        path: /spec/template/spec/containers/0/args/-
+        value: --ingress-namespace=traefik
+  - target:
+      kind: NetworkPolicy
+      name: t3code-operator
+    patch: |-
+      - op: add
+        path: /spec/ingress/-
+        value:
+          from:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: traefik
+          ports:
+            - port: web

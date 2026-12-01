@@ -63,12 +63,15 @@ run = "shellcheck images/environment/*.sh"
 ["lint:kustomize"]
 description = "Render the deployment kustomization"
 wait_for = ["lint:shell"]
-run = "kustomize build deploy >/dev/null"
+run = [
+  "kustomize build deploy >/dev/null",
+  "kustomize build examples/traefik-forwardauth >/dev/null",
+]
 
 ["lint:kubernetes"]
 description = "Lint deployment manifests with kube-linter"
 wait_for = ["lint:kustomize"]
-run = "kube-linter lint deploy"
+run = "kube-linter lint deploy examples"
 
 [lint]
 description = "Run every task, module, generated-source, Go, YAML, workflow, shell, and deployment linter"

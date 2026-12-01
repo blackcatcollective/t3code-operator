@@ -11,18 +11,36 @@ type Config struct {
 	HostnameSuffix   string
 	GatewayName      string
 	GatewayNamespace string
-	AuthURL          string
-	IngressNamespace string
 	ImagePullSecret  string
+
+	// UserHeader and GroupsHeader name the identity headers the auth layer in front of the gateway sets.
+	UserHeader   string
+	GroupsHeader string
+
+	// TraefikForwardAuthURL, when set, makes the operator create a Traefik forwardAuth Middleware per environment
+	// and attach it to the admin route. Empty leaves authentication entirely to the gateway or load balancer.
+	TraefikForwardAuthURL string
+
+	// RouteAnnotations are stamped onto every environment's HTTPRoute; "{url}" in a value expands to its URL.
+	RouteAnnotations map[string]string
+
+	// IngressNamespace and IngressCIDRs are the only sources the environment NetworkPolicy admits.
+	IngressNamespace string
+	IngressCIDRs     []string
 }
 
-// IngressSourceNamespace is where the gateway's data plane runs; only it may reach environment pods.
+// IngressSourceNamespace is the namespace admitted when no CIDR is configured: the override, else the gateway's.
 func (c Config) IngressSourceNamespace() string {
 	if c.IngressNamespace != "" {
 		return c.IngressNamespace
 	}
+	if len(c.IngressCIDRs) > 0 {
+		return ""
+	}
 	return c.GatewayNamespace
 }
+
+func (c Config) TraefikForwardAuth() bool { return c.TraefikForwardAuthURL != "" }
 
 func (c Config) Validate() error {
 	var errs []error
@@ -32,7 +50,7 @@ func (c Config) Validate() error {
 		{"--hostname-suffix", c.HostnameSuffix},
 		{"--gateway-name", c.GatewayName},
 		{"--gateway-namespace", c.GatewayNamespace},
-		{"--auth-url", c.AuthURL},
+		{"--user-header", c.UserHeader},
 	} {
 		if required.value == "" {
 			errs = append(errs, fmt.Errorf("%s is required", required.flag))

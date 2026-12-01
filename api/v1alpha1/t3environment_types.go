@@ -26,7 +26,7 @@ type T3EnvironmentSpec struct {
 	// +optional
 	Image string `json:"image,omitempty"`
 
-	// Owner is the Authentik username allowed into the admin app. Defaults to the resource name.
+	// Owner is the username, as the auth layer reports it in the identity header, allowed into the admin app. Defaults to the resource name.
 	// +optional
 	Owner string `json:"owner,omitempty"`
 

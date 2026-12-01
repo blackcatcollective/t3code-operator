@@ -332,8 +332,12 @@ func TestMutateMiddleware(t *testing.T) {
 		t.Errorf("identity = %s %s/%s", mw.GroupVersionKind(), mw.GetNamespace(), mw.GetName())
 	}
 	address, _, _ := unstructured.NestedString(mw.Object, "spec", "forwardAuth", "address")
-	if address != validConfig().AuthURL {
+	if address != validConfig().TraefikForwardAuthURL {
 		t.Errorf("address = %q", address)
+	}
+	headers, _, _ := unstructured.NestedStringSlice(mw.Object, "spec", "forwardAuth", "authResponseHeaders")
+	if len(headers) != 2 || headers[0] != "X-Auth-User" || headers[1] != "X-Auth-Groups" {
+		t.Errorf("authResponseHeaders = %v, want the configured identity headers", headers)
 	}
 	trust, _, _ := unstructured.NestedBool(mw.Object, "spec", "forwardAuth", "trustForwardHeader")
 	if !trust {
@@ -351,8 +355,8 @@ func TestMutateHTTPRoute(t *testing.T) {
 	if route.Annotations["foo"] != "bar" {
 		t.Error("foreign annotation removed")
 	}
-	if got := route.Annotations[GatusEndpointAnnotation]; got != "url: https://alice-t3.example.dev/_admin/healthz" {
-		t.Errorf("gatus annotation = %q", got)
+	if got := route.Annotations["example.com/health"]; got != "url: https://alice-t3.example.dev/_admin/healthz" {
+		t.Errorf("route annotation = %q", got)
 	}
 	if len(route.Spec.Hostnames) != 1 || route.Spec.Hostnames[0] != "alice-t3.example.dev" {
 		t.Errorf("hostnames = %v", route.Spec.Hostnames)
@@ -400,6 +404,39 @@ func TestMutateHTTPRoute(t *testing.T) {
 	}
 	if len(app.BackendRefs) != 1 || app.BackendRefs[0].Name != WorkloadName || *app.BackendRefs[0].Port != ServerPort {
 		t.Errorf("app backendRefs = %+v", app.BackendRefs)
+	}
+}
+
+func TestMutateHTTPRouteWithoutTraefikHasNoFilters(t *testing.T) {
+	cfg := validConfig()
+	cfg.TraefikForwardAuthURL = ""
+	cfg.RouteAnnotations = nil
+	route := &gatewayv1.HTTPRoute{}
+	MutateHTTPRoute(route, testEnv(), cfg)
+	for _, rule := range route.Spec.Rules {
+		if len(rule.Filters) != 0 {
+			t.Errorf("rule %+v has filters", rule)
+		}
+	}
+	if len(route.Annotations) != 0 {
+		t.Errorf("annotations = %v, want none", route.Annotations)
+	}
+}
+
+func TestMutateNetworkPolicyAdmitsCIDRs(t *testing.T) {
+	cfg := validConfig()
+	cfg.IngressCIDRs = []string{"10.0.0.0/16", "10.1.0.0/16"}
+	np := &networkingv1.NetworkPolicy{}
+	MutateNetworkPolicy(np, testEnv(), cfg)
+	from := np.Spec.Ingress[0].From
+	if len(from) != 2 || from[0].IPBlock == nil || from[0].IPBlock.CIDR != "10.0.0.0/16" || from[1].IPBlock.CIDR != "10.1.0.0/16" {
+		t.Errorf("from = %+v, want only the CIDRs", from)
+	}
+
+	cfg.IngressNamespace = "gw-proxies"
+	MutateNetworkPolicy(np, testEnv(), cfg)
+	if from := np.Spec.Ingress[0].From; len(from) != 3 || from[0].NamespaceSelector == nil {
+		t.Errorf("from = %+v, want the namespace and both CIDRs", from)
 	}
 }
 
@@ -457,6 +494,7 @@ func TestMutateDeploymentAdminSidecar(t *testing.T) {
 	for name, want := range map[string]string{
 		"HOME":                     HomeDir,
 		"T3CODE_ADMIN_OWNER":       "alice",
+		"T3CODE_ADMIN_USER_HEADER": "X-Auth-User",
 		"T3CODE_ADMIN_BASE_URL":    "https://alice-t3.example.dev",
 		"T3CODE_ADMIN_BASE_PATH":   AdminPathPrefix,
 		"T3CODE_ADMIN_LISTEN":      ":3774",

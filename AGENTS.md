@@ -6,19 +6,29 @@ Audience: AI coding agents working on this repo. Keep changes lean and forward-o
 
 A Kubernetes operator that provisions per-user T3 Code environments. A cluster-scoped `T3Environment`
 (`t3code.tecnobrat.com/v1alpha1`) named after a user reconciles into namespace `t3code-env-<name>`: a retained home
-PVC, a single-replica Deployment, a Service, a Traefik `forwardAuth` Middleware pointing at `--auth-url`, and a
-Gateway API HTTPRoute at `<name><hostname-suffix>`. The pod runs the environment image twice: `t3 serve`, reached at `/` and gated only by T3 Code's
-own pairing auth, and the `t3code-admin` sidecar (`cmd/admin`, `internal/admin`), reached at `/_admin` behind the
-forwardAuth Middleware (except `GET /_admin/healthz`, which stays unauthenticated for health checks). The
-sidecar shares the home volume and drives `t3 auth` to mint pairing links and revoke sessions for the owner
-(`spec.owner`, defaulting to the resource name).
+PVC, a single-replica Deployment, a Service, a NetworkPolicy admitting only the configured ingress sources, and a
+Gateway API HTTPRoute at `<name><hostname-suffix>`. The pod runs the environment image twice: `t3 serve`, reached at
+`/` and gated only by T3 Code's own pairing auth, and the `t3code-admin` sidecar (`cmd/admin`, `internal/admin`),
+reached at `/_admin` (except `GET /_admin/healthz`, which stays unauthenticated for health checks). The sidecar
+shares the home volume and drives `t3 auth` to mint pairing links and revoke sessions for the owner (`spec.owner`,
+defaulting to the resource name).
+
+Authentication is the cluster operator's choice, not the operator's: whatever sits in front of the gateway (a load
+balancer with OIDC, a forwardAuth proxy, ...) authenticates the user and sets identity headers, whose names are flags
+(`--user-header`, `--groups-header`). The sidecar and the web admin only trust those headers. Optional integrations
+stay opt-in flags: `--traefik-forward-auth-url` makes the operator create a Traefik forwardAuth Middleware per
+environment (only then does it need the Traefik CRD), and `--route-annotation` stamps annotations onto every
+environment route.
 
 Layout: `api/v1alpha1` (types; markers drive generated CRD/RBAC), `internal/environment` (pure object builders),
 `internal/controller` (reconciler + envtest suite), `cmd/operator`, `internal/webadmin` (operator web admin,
 behind forwardAuth except `GET /healthz`), `cmd/admin` + `internal/admin` (admin sidecar),
-`internal/ui` (stylesheet and template helpers both admin UIs embed), `deploy/` (kustomize install manifests),
+`internal/ui` (stylesheet and template helpers both admin UIs embed), `deploy/` (the generic kustomize install base),
+`examples/` (overlays for optional integrations),
 `images/environment` (the per-user environment image, built once per `spec.channel`: `environment` from the stable
-T3 Code pin, `environment-nightly` with `T3CODE_CHANNEL=nightly` from the nightly pin).
+T3 Code pin, `environment-nightly` with `T3CODE_CHANNEL=nightly` from the nightly pin). The image only pins the
+proprietary agent CLIs (`T3CODE_AGENT_PACKAGES`); its entrypoint installs them into the home volume, so the published
+image never redistributes them.
 
 The web admin edits only T3Environments labelled `app.kubernetes.io/managed-by: t3code-admin` (it stamps that label on
 the ones it creates); everything else, such as GitOps-managed environments, is read-only there.

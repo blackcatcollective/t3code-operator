@@ -47,7 +47,6 @@ spec:
             - --hostname-suffix=.t3.example.com
             - --gateway-name=gateway
             - --gateway-namespace=gateway-system
-            - --auth-url=http://forward-auth.example.svc.cluster.local/auth
           ports:
             - name: metrics
               containerPort: 8080

@@ -3,8 +3,11 @@ package main
 import (
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
+	"net/netip"
 	"os"
+	"strings"
 
 	"github.com/go-logr/logr"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -19,30 +22,67 @@ import (
 	"github.com/tecnobrat/t3code-operator/internal/webadmin"
 )
 
+const (
+	defaultEnvironmentImage        = "ghcr.io/tecnobrat/t3code-operator/environment:latest"
+	defaultNightlyEnvironmentImage = "ghcr.io/tecnobrat/t3code-operator/environment-nightly:latest"
+)
+
 type options struct {
-	env         environment.Config
-	metricsAddr string
-	probeAddr   string
-	webAddr     string
-	adminGroup  string
-	zap         zap.Options
+	env             environment.Config
+	metricsAddr     string
+	probeAddr       string
+	webAddr         string
+	adminGroup      string
+	groupsSeparator string
+	zap             zap.Options
+}
+
+type annotationsFlag map[string]string
+
+func (a annotationsFlag) String() string { return fmt.Sprint(map[string]string(a)) }
+
+func (a annotationsFlag) Set(v string) error {
+	key, value, ok := strings.Cut(v, "=")
+	if !ok || key == "" {
+		return fmt.Errorf("want key=value, got %q", v)
+	}
+	a[key] = value
+	return nil
+}
+
+type cidrsFlag []string
+
+func (c *cidrsFlag) String() string { return strings.Join(*c, ",") }
+
+func (c *cidrsFlag) Set(v string) error {
+	prefix, err := netip.ParsePrefix(v)
+	if err != nil {
+		return err
+	}
+	*c = append(*c, prefix.String())
+	return nil
 }
 
 func parseOptions(args []string, getenv func(string) string) (options, error) {
-	var o options
+	o := options{env: environment.Config{RouteAnnotations: map[string]string{}}}
 	fs := flag.NewFlagSet("t3code-operator", flag.ContinueOnError)
-	fs.StringVar(&o.env.DefaultImage, "environment-image", "", "Environment image for the latest channel")
-	fs.StringVar(&o.env.NightlyImage, "environment-nightly-image", "", "Environment image for the nightly channel")
+	fs.StringVar(&o.env.DefaultImage, "environment-image", defaultEnvironmentImage, "Environment image for the latest channel")
+	fs.StringVar(&o.env.NightlyImage, "environment-nightly-image", defaultNightlyEnvironmentImage, "Environment image for the nightly channel")
 	fs.StringVar(&o.env.HostnameSuffix, "hostname-suffix", "", "Appended to the environment name to form its hostname, e.g. .t3.example.com")
 	fs.StringVar(&o.env.GatewayName, "gateway-name", "", "Gateway that environment HTTPRoutes attach to")
 	fs.StringVar(&o.env.GatewayNamespace, "gateway-namespace", "", "Namespace of that Gateway")
-	fs.StringVar(&o.env.AuthURL, "auth-url", "", "Traefik forwardAuth address (Authentik outpost endpoint)")
-	fs.StringVar(&o.env.IngressNamespace, "ingress-namespace", "", "Namespace of the gateway data plane, the only one allowed to reach environment pods (default --gateway-namespace)")
+	fs.StringVar(&o.env.UserHeader, "user-header", "X-Forwarded-User", "Request header carrying the authenticated username, set by the auth layer in front of the gateway")
+	fs.StringVar(&o.env.GroupsHeader, "groups-header", "X-Forwarded-Groups", "Request header carrying the authenticated user's groups")
+	fs.StringVar(&o.groupsSeparator, "groups-separator", ",", "Separator between groups in --groups-header")
+	fs.StringVar(&o.env.TraefikForwardAuthURL, "traefik-forward-auth-url", "", "Create a Traefik forwardAuth Middleware per environment that calls this address; empty leaves auth to the gateway")
+	fs.Var(annotationsFlag(o.env.RouteAnnotations), "route-annotation", "key=value annotation for every environment HTTPRoute, repeatable; {url} expands to the environment URL")
+	fs.StringVar(&o.env.IngressNamespace, "ingress-namespace", "", "Namespace allowed to reach environment pods (default --gateway-namespace unless --ingress-cidr is set)")
+	fs.Var((*cidrsFlag)(&o.env.IngressCIDRs), "ingress-cidr", "CIDR allowed to reach environment pods, such as a load balancer subnet, repeatable")
 	fs.StringVar(&o.env.ImagePullSecret, "image-pull-secret", "", "Optional pull secret name for environment pods")
 	fs.StringVar(&o.metricsAddr, "metrics-bind-address", ":8080", "Metrics endpoint address")
 	fs.StringVar(&o.probeAddr, "health-probe-bind-address", ":8081", "Health probe endpoint address")
 	fs.StringVar(&o.webAddr, "web-bind-address", ":8082", "Web admin address")
-	fs.StringVar(&o.adminGroup, "admin-group", getenv("ADMIN_GROUP"), "Authentik group allowed into the web admin (env ADMIN_GROUP)")
+	fs.StringVar(&o.adminGroup, "admin-group", getenv("ADMIN_GROUP"), "Group allowed into the web admin (env ADMIN_GROUP)")
 	o.zap.BindFlags(fs)
 	if err := fs.Parse(args); err != nil {
 		return o, err
@@ -51,6 +91,9 @@ func parseOptions(args []string, getenv func(string) string) (options, error) {
 	errs := []error{o.env.Validate()}
 	if o.adminGroup == "" {
 		errs = append(errs, errors.New("--admin-group or ADMIN_GROUP is required"))
+	}
+	if o.env.GroupsHeader == "" || o.groupsSeparator == "" {
+		errs = append(errs, errors.New("--groups-header and --groups-separator are required for the web admin"))
 	}
 	return o, errors.Join(errs...)
 }
@@ -66,10 +109,13 @@ func setup(mgr manager.Manager, o options) error {
 		return err
 	}
 	if err := mgr.Add(&webadmin.Server{
-		Addr:       o.webAddr,
-		Client:     apiClient,
-		AdminGroup: o.adminGroup,
-		Log:        slog.New(logr.ToSlogHandler(ctrl.Log.WithName("webadmin"))),
+		Addr:            o.webAddr,
+		Client:          apiClient,
+		AdminGroup:      o.adminGroup,
+		UserHeader:      o.env.UserHeader,
+		GroupsHeader:    o.env.GroupsHeader,
+		GroupsSeparator: o.groupsSeparator,
+		Log:             slog.New(logr.ToSlogHandler(ctrl.Log.WithName("webadmin"))),
 	}); err != nil {
 		return err
 	}

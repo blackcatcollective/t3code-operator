@@ -109,11 +109,13 @@ func (r *T3EnvironmentReconciler) reconcileObjects(ctx context.Context, env *t3c
 		return nil, err
 	}
 
-	middleware := environment.NewMiddleware(ns)
-	if err := r.ensureOwned(ctx, env, middleware, func() error {
-		return environment.MutateMiddleware(middleware, env, r.Config)
-	}); err != nil {
-		return nil, err
+	if r.Config.TraefikForwardAuth() {
+		middleware := environment.NewMiddleware(ns)
+		if err := r.ensureOwned(ctx, env, middleware, func() error {
+			return environment.MutateMiddleware(middleware, env, r.Config)
+		}); err != nil {
+			return nil, err
+		}
 	}
 
 	route := &gatewayv1.HTTPRoute{ObjectMeta: objectMeta(environment.WorkloadName)}
@@ -180,14 +182,16 @@ func (r *T3EnvironmentReconciler) updateStatus(ctx context.Context, env *t3codev
 }
 
 func (r *T3EnvironmentReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewControllerManagedBy(mgr).
+	b := ctrl.NewControllerManagedBy(mgr).
 		For(&t3codev1alpha1.T3Environment{}).
 		Owns(&corev1.ServiceAccount{}).
 		Owns(&appsv1.Deployment{}).
 		Owns(&corev1.Service{}).
 		Owns(&networkingv1.NetworkPolicy{}).
-		Owns(environment.NewMiddleware("")).
-		Owns(&gatewayv1.HTTPRoute{}).
-		Named("t3environment").
-		Complete(r)
+		Owns(&gatewayv1.HTTPRoute{})
+	// Watching Middlewares needs the Traefik CRD, so clusters without Traefik only work when the option is off.
+	if r.Config.TraefikForwardAuth() {
+		b = b.Owns(environment.NewMiddleware(""))
+	}
+	return b.Named("t3environment").Complete(r)
 }

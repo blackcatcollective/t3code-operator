@@ -1,0 +1,8 @@
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: t3code-operator
+  labels:
+    app.kubernetes.io/name: t3code-operator
+    pod-security.kubernetes.io/enforce: restricted
