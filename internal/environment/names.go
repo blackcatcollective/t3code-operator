@@ -20,8 +20,6 @@ const (
 	AdminPathPrefix    = "/_admin"
 	AdminHealthzPath   = AdminPathPrefix + "/healthz"
 
-	GatusEndpointAnnotation = "gatus.home-operations.com/endpoint"
-
 	NameLabel        = "app.kubernetes.io/name"
 	ManagedByLabel   = "app.kubernetes.io/managed-by"
 	ManagedByValue   = "t3code-operator"

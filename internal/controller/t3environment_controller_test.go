@@ -234,8 +234,8 @@ func TestReconcileCreatesEnvironment(t *testing.T) {
 	if len(route.Spec.Rules) != 3 {
 		t.Errorf("route rules = %d, want healthz, admin, and app rules", len(route.Spec.Rules))
 	}
-	if got := route.Annotations[environment.GatusEndpointAnnotation]; got != "url: https://alice-t3.test/_admin/healthz" {
-		t.Errorf("gatus annotation = %q", got)
+	if got := route.Annotations["example.com/health"]; got != "url: https://alice-t3.test/_admin/healthz" {
+		t.Errorf("route annotation = %q", got)
 	}
 	if controllerUID(route) != env.UID {
 		t.Error("HTTPRoute is not controlled by the environment")
@@ -505,11 +505,11 @@ func TestReconcileStopsWhileEnvironmentIsDeleting(t *testing.T) {
 }
 
 func TestWebAdminCreatesReconciledEnvironment(t *testing.T) {
-	h := (&webadmin.Server{Client: k8sClient, AdminGroup: "admins", Log: slog.New(slog.NewTextHandler(io.Discard, nil))}).Handler()
+	h := (&webadmin.Server{Client: k8sClient, AdminGroup: "admins", UserHeader: "X-Auth-User", GroupsHeader: "X-Auth-Groups", GroupsSeparator: ",", Log: slog.New(slog.NewTextHandler(io.Discard, nil))}).Handler()
 	post := func(form url.Values) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/new", strings.NewReader(form.Encode()))
 		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-		req.Header.Set(webadmin.GroupsHeader, "admins")
+		req.Header.Set("X-Auth-Groups", "admins")
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, req)
 		return rec

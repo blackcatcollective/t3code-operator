@@ -9,6 +9,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -48,6 +49,10 @@ func (r *T3EnvironmentReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	}
 
 	deployment, err := r.reconcileObjects(ctx, env)
+	// A conflict only means another writer got there first; the retry resolves it, so it is not a status-worthy error.
+	if apierrors.IsConflict(err) {
+		return ctrl.Result{}, err
+	}
 	if err != nil {
 		statusErr := r.updateStatus(ctx, env, metav1.ConditionFalse, "ReconcileError", err.Error())
 		return ctrl.Result{}, errors.Join(err, statusErr)
@@ -109,11 +114,13 @@ func (r *T3EnvironmentReconciler) reconcileObjects(ctx context.Context, env *t3c
 		return nil, err
 	}
 
-	middleware := environment.NewMiddleware(ns)
-	if err := r.ensureOwned(ctx, env, middleware, func() error {
-		return environment.MutateMiddleware(middleware, env, r.Config)
-	}); err != nil {
-		return nil, err
+	if r.Config.TraefikForwardAuth() {
+		middleware := environment.NewMiddleware(ns)
+		if err := r.ensureOwned(ctx, env, middleware, func() error {
+			return environment.MutateMiddleware(middleware, env, r.Config)
+		}); err != nil {
+			return nil, err
+		}
 	}
 
 	route := &gatewayv1.HTTPRoute{ObjectMeta: objectMeta(environment.WorkloadName)}
@@ -180,14 +187,16 @@ func (r *T3EnvironmentReconciler) updateStatus(ctx context.Context, env *t3codev
 }
 
 func (r *T3EnvironmentReconciler) SetupWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewControllerManagedBy(mgr).
+	b := ctrl.NewControllerManagedBy(mgr).
 		For(&t3codev1alpha1.T3Environment{}).
 		Owns(&corev1.ServiceAccount{}).
 		Owns(&appsv1.Deployment{}).
 		Owns(&corev1.Service{}).
 		Owns(&networkingv1.NetworkPolicy{}).
-		Owns(environment.NewMiddleware("")).
-		Owns(&gatewayv1.HTTPRoute{}).
-		Named("t3environment").
-		Complete(r)
+		Owns(&gatewayv1.HTTPRoute{})
+	// Watching Middlewares needs the Traefik CRD, so clusters without Traefik only work when the option is off.
+	if r.Config.TraefikForwardAuth() {
+		b = b.Owns(environment.NewMiddleware(""))
+	}
+	return b.Named("t3environment").Complete(r)
 }

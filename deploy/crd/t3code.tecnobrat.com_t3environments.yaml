@@ -67,8 +67,9 @@ spec:
                   and t3code-admin binaries both containers run.
                 type: string
               owner:
-                description: Owner is the Authentik username allowed into the admin
-                  app. Defaults to the resource name.
+                description: Owner is the username, as the auth layer reports it in
+                  the identity header, allowed into the admin app. Defaults to the
+                  resource name.
                 type: string
               resources:
                 description: |-

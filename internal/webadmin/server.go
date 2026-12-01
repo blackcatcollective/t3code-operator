@@ -22,8 +22,6 @@ import (
 )
 
 const (
-	UserHeader   = "X-authentik-username"
-	GroupsHeader = "X-authentik-groups"
 	// ManagedByValue on a T3Environment's managed-by label opts it into editing here; anything else is read-only
 	// so the UI never fights GitOps or kubectl over the same object.
 	ManagedByValue = "t3code-admin"
@@ -38,10 +36,13 @@ var templates = template.Must(template.New("").Funcs(ui.Funcs()).ParseFS(templat
 // +kubebuilder:rbac:groups=t3code.tecnobrat.com,resources=t3environments,verbs=create;patch
 
 type Server struct {
-	Addr       string
-	Client     client.Client
-	AdminGroup string
-	Log        *slog.Logger
+	Addr            string
+	Client          client.Client
+	AdminGroup      string
+	UserHeader      string
+	GroupsHeader    string
+	GroupsSeparator string
+	Log             *slog.Logger
 }
 
 func (s *Server) Handler() http.Handler {
@@ -62,7 +63,8 @@ func (s *Server) Handler() http.Handler {
 
 func (s *Server) requireAdmin(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !slices.Contains(strings.Split(r.Header.Get(GroupsHeader), "|"), s.AdminGroup) {
+		groups := strings.Split(r.Header.Get(s.GroupsHeader), s.GroupsSeparator)
+		if !slices.ContainsFunc(groups, func(g string) bool { return strings.TrimSpace(g) == s.AdminGroup }) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
@@ -89,7 +91,7 @@ type page struct {
 	User string
 }
 
-func pageFor(r *http.Request) page { return page{User: r.Header.Get(UserHeader)} }
+func (s *Server) pageFor(r *http.Request) page { return page{User: r.Header.Get(s.UserHeader)} }
 
 type listData struct {
 	page
@@ -114,7 +116,7 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 		rows = append(rows, rowFor(&envs.Items[i]))
 	}
 	slices.SortFunc(rows, func(a, b listRow) int { return strings.Compare(a.Name, b.Name) })
-	s.render(w, http.StatusOK, "list.html", listData{page: pageFor(r), Envs: rows})
+	s.render(w, http.StatusOK, "list.html", listData{page: s.pageFor(r), Envs: rows})
 }
 
 func rowFor(env *t3codev1alpha1.T3Environment) listRow {
@@ -138,9 +140,9 @@ type envPage struct {
 	Error    string
 }
 
-func newEnvPage(r *http.Request, env *t3codev1alpha1.T3Environment, form envForm, errMsg string) envPage {
+func (s *Server) newEnvPage(r *http.Request, env *t3codev1alpha1.T3Environment, form envForm, errMsg string) envPage {
 	return envPage{
-		page:     pageFor(r),
+		page:     s.pageFor(r),
 		Env:      env,
 		Row:      rowFor(env),
 		Ready:    readyCondition(env),
@@ -151,7 +153,7 @@ func newEnvPage(r *http.Request, env *t3codev1alpha1.T3Environment, form envForm
 }
 
 func (s *Server) newForm(w http.ResponseWriter, r *http.Request) {
-	s.render(w, http.StatusOK, "new.html", envPage{page: pageFor(r)})
+	s.render(w, http.StatusOK, "new.html", envPage{page: s.pageFor(r)})
 }
 
 func (s *Server) create(w http.ResponseWriter, r *http.Request) {
@@ -161,14 +163,14 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 		Labels: map[string]string{environment.ManagedByLabel: ManagedByValue},
 	}}
 	if err := form.applyCreate(env); err != nil {
-		s.render(w, http.StatusUnprocessableEntity, "new.html", envPage{page: pageFor(r), Form: form, Error: err.Error()})
+		s.render(w, http.StatusUnprocessableEntity, "new.html", envPage{page: s.pageFor(r), Form: form, Error: err.Error()})
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), apiTimeout)
 	defer cancel()
 	if err := s.Client.Create(ctx, env); err != nil {
 		if status, msg, ok := userError(err); ok {
-			s.render(w, status, "new.html", envPage{page: pageFor(r), Form: form, Error: msg})
+			s.render(w, status, "new.html", envPage{page: s.pageFor(r), Form: form, Error: msg})
 			return
 		}
 		s.fail(w, r, "create environment", err)
@@ -184,7 +186,7 @@ func (s *Server) show(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s.render(w, http.StatusOK, "env.html", newEnvPage(r, env, formFromEnv(env), ""))
+	s.render(w, http.StatusOK, "env.html", s.newEnvPage(r, env, formFromEnv(env), ""))
 }
 
 func (s *Server) update(w http.ResponseWriter, r *http.Request) {
@@ -207,12 +209,12 @@ func (s *Server) update(w http.ResponseWriter, r *http.Request) {
 	base := env.DeepCopy()
 	base.ResourceVersion = form.ResourceVersion
 	if err := form.applyUpdate(env); err != nil {
-		s.render(w, http.StatusUnprocessableEntity, "env.html", newEnvPage(r, current, form, err.Error()))
+		s.render(w, http.StatusUnprocessableEntity, "env.html", s.newEnvPage(r, current, form, err.Error()))
 		return
 	}
 	if err := s.Client.Patch(ctx, env, client.MergeFromWithOptions(base, client.MergeFromWithOptimisticLock{})); err != nil {
 		if status, msg, ok := userError(err); ok {
-			s.render(w, status, "env.html", newEnvPage(r, current, form, msg))
+			s.render(w, status, "env.html", s.newEnvPage(r, current, form, msg))
 			return
 		}
 		s.fail(w, r, "update environment", err)
@@ -268,7 +270,7 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, action string, err
 	s.render(w, http.StatusInternalServerError, "error.html", struct {
 		page
 		Action string
-	}{pageFor(r), action})
+	}{s.pageFor(r), action})
 }
 
 func (s *Server) render(w http.ResponseWriter, status int, name string, data any) {

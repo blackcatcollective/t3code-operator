@@ -12,12 +12,9 @@ import (
 )
 
 var requiredArgs = []string{
-	"--environment-image=registry.test/environment:latest",
-	"--environment-nightly-image=registry.test/environment-nightly:latest",
 	"--hostname-suffix=.t3.test",
-	"--gateway-name=gateway-internal",
-	"--gateway-namespace=traefik",
-	"--auth-url=http://authentik.test/outpost",
+	"--gateway-name=gateway",
+	"--gateway-namespace=gateway-system",
 }
 
 func env(vars map[string]string) func(string) string {
@@ -29,7 +26,7 @@ func TestParseOptionsReadsAdminGroupFromEnv(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if o.adminGroup != "t3code-admins" || o.webAddr != ":8082" || o.env.GatewayName != "gateway-internal" {
+	if o.adminGroup != "t3code-admins" || o.webAddr != ":8082" || o.env.GatewayName != "gateway" {
 		t.Errorf("options = %+v", o)
 	}
 }
@@ -46,9 +43,55 @@ func TestParseOptionsReportsEveryMissingSetting(t *testing.T) {
 	if err == nil {
 		t.Fatal("parse succeeded without required settings")
 	}
-	for _, want := range []string{"--environment-image", "--environment-nightly-image", "--auth-url", "ADMIN_GROUP"} {
+	for _, want := range []string{"--hostname-suffix", "--gateway-name", "--gateway-namespace", "ADMIN_GROUP"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not mention %s", err, want)
+		}
+	}
+}
+
+func TestParseOptionsDefaults(t *testing.T) {
+	o, err := parseOptions(requiredArgs, env(map[string]string{"ADMIN_GROUP": "admins"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.env.DefaultImage != defaultEnvironmentImage || o.env.NightlyImage != defaultNightlyEnvironmentImage {
+		t.Errorf("images = %q, %q", o.env.DefaultImage, o.env.NightlyImage)
+	}
+	if o.env.UserHeader != "X-Forwarded-User" || o.env.GroupsHeader != "X-Forwarded-Groups" || o.groupsSeparator != "," {
+		t.Errorf("identity headers = %q, %q, %q", o.env.UserHeader, o.env.GroupsHeader, o.groupsSeparator)
+	}
+	if o.env.TraefikForwardAuth() || o.env.ImagePullSecret != "" {
+		t.Errorf("optional integrations enabled by default: %+v", o.env)
+	}
+}
+
+func TestParseOptionsAuthAndRouting(t *testing.T) {
+	o, err := parseOptions(append(requiredArgs,
+		"--user-header=x-amzn-oidc-identity",
+		"--traefik-forward-auth-url=http://auth.test/forward",
+		"--route-annotation=example.com/a=1",
+		"--route-annotation=example.com/b=url: {url}/x",
+		"--ingress-cidr=10.0.0.0/16",
+	), env(map[string]string{"ADMIN_GROUP": "admins"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.env.UserHeader != "x-amzn-oidc-identity" || !o.env.TraefikForwardAuth() {
+		t.Errorf("auth = %+v", o.env)
+	}
+	if len(o.env.RouteAnnotations) != 2 || o.env.RouteAnnotations["example.com/b"] != "url: {url}/x" {
+		t.Errorf("route annotations = %v", o.env.RouteAnnotations)
+	}
+	if len(o.env.IngressCIDRs) != 1 || o.env.IngressCIDRs[0] != "10.0.0.0/16" {
+		t.Errorf("ingress CIDRs = %v", o.env.IngressCIDRs)
+	}
+}
+
+func TestParseOptionsRejectsMalformedValues(t *testing.T) {
+	for _, arg := range []string{"--route-annotation=novalue", "--route-annotation==x", "--ingress-cidr=10.0.0.0", "--user-header="} {
+		if _, err := parseOptions(append(requiredArgs, arg), env(map[string]string{"ADMIN_GROUP": "admins"})); err == nil {
+			t.Errorf("%s accepted", arg)
 		}
 	}
 }

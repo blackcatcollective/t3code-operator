@@ -26,7 +26,11 @@ import (
 	"github.com/tecnobrat/t3code-operator/internal/environment"
 )
 
-const adminGroup = "t3code-admins"
+const (
+	adminGroup   = "t3code-admins"
+	userHeader   = "X-Auth-User"
+	groupsHeader = "X-Auth-Groups"
+)
 
 func uiManaged(env *t3codev1alpha1.T3Environment) {
 	env.Labels = map[string]string{environment.ManagedByLabel: ManagedByValue}
@@ -54,16 +58,16 @@ func newClient(t *testing.T, funcs *interceptor.Funcs, objs ...client.Object) cl
 }
 
 func handler(c client.Client) http.Handler {
-	s := &Server{Client: c, AdminGroup: adminGroup, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	s := &Server{Client: c, AdminGroup: adminGroup, UserHeader: userHeader, GroupsHeader: groupsHeader, GroupsSeparator: "|", Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	return s.Handler()
 }
 
 func request(h http.Handler, method, path, groups string, form url.Values) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set(UserHeader, "alice")
+	req.Header.Set(userHeader, "alice")
 	if groups != "" {
-		req.Header.Set(GroupsHeader, groups)
+		req.Header.Set(groupsHeader, groups)
 	}
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -109,11 +113,24 @@ func TestHealthzSkipsAdminCheck(t *testing.T) {
 	}
 }
 
+func TestAdminGroupMatchesAnySeparatedGroup(t *testing.T) {
+	s := &Server{Client: newClient(t, nil), AdminGroup: adminGroup, UserHeader: userHeader, GroupsHeader: groupsHeader, GroupsSeparator: ",", Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	for groups, want := range map[string]int{
+		"users, " + adminGroup:  http.StatusOK,
+		"users|" + adminGroup:   http.StatusForbidden,
+		adminGroup + "-viewers": http.StatusForbidden,
+	} {
+		if rec := request(s.Handler(), http.MethodGet, "/", groups, nil); rec.Code != want {
+			t.Errorf("groups %q: status = %d, want %d", groups, rec.Code, want)
+		}
+	}
+}
+
 func TestRejectsCrossOriginPosts(t *testing.T) {
 	c := newClient(t, nil)
 	req := httptest.NewRequest(http.MethodPost, "/new", strings.NewReader(url.Values{"name": {"bob"}}.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set(GroupsHeader, adminGroup)
+	req.Header.Set(groupsHeader, adminGroup)
 	req.Header.Set("Sec-Fetch-Site", "cross-site")
 	rec := httptest.NewRecorder()
 	handler(c).ServeHTTP(rec, req)
@@ -401,7 +418,7 @@ func TestServeShutsDownWithContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Server{Client: newClient(t, nil), AdminGroup: adminGroup, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	s := &Server{Client: newClient(t, nil), AdminGroup: adminGroup, UserHeader: userHeader, GroupsHeader: groupsHeader, GroupsSeparator: "|", Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- s.serve(ctx, ln) }()
@@ -410,7 +427,7 @@ func TestServeShutsDownWithContext(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set(GroupsHeader, adminGroup)
+	req.Header.Set(groupsHeader, adminGroup)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)

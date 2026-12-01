@@ -21,13 +21,16 @@ import (
 var (
 	k8sClient client.Client
 	testCfg   = environment.Config{
-		DefaultImage:     "registry.test/environment:latest",
-		NightlyImage:     "registry.test/environment-nightly:latest",
-		HostnameSuffix:   "-t3.test",
-		GatewayName:      "gateway-internal",
-		GatewayNamespace: "traefik",
-		AuthURL:          "http://authentik.test/outpost.goauthentik.io/auth/traefik",
-		ImagePullSecret:  "registry-pull",
+		DefaultImage:          "registry.test/environment:latest",
+		NightlyImage:          "registry.test/environment-nightly:latest",
+		HostnameSuffix:        "-t3.test",
+		GatewayName:           "gateway-internal",
+		GatewayNamespace:      "traefik",
+		ImagePullSecret:       "registry-pull",
+		TraefikForwardAuthURL: "http://auth.test/forward",
+		UserHeader:            "X-Auth-User",
+		GroupsHeader:          "X-Auth-Groups",
+		RouteAnnotations:      map[string]string{"example.com/health": "url: {url}/_admin/healthz"},
 	}
 )
 

@@ -14,6 +14,7 @@ import (
 func testEnvVars() map[string]string {
 	return map[string]string{
 		"T3CODE_ADMIN_OWNER":       "alice",
+		"T3CODE_ADMIN_USER_HEADER": "X-Auth-User",
 		"T3CODE_ADMIN_BASE_URL":    "https://alice.t3.example.dev",
 		"T3CODE_ADMIN_BASE_PATH":   "/_admin",
 		"T3CODE_ADMIN_LISTEN":      ":3774",
@@ -28,7 +29,7 @@ func TestConfigFromEnv(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Config{Owner: "alice", BaseURL: "https://alice.t3.example.dev", BasePath: "/_admin", Listen: ":3774", BaseDir: "/home/node/.t3", Home: "/home/node"}
+	want := Config{Owner: "alice", UserHeader: "X-Auth-User", BaseURL: "https://alice.t3.example.dev", BasePath: "/_admin", Listen: ":3774", BaseDir: "/home/node/.t3", Home: "/home/node"}
 	if cfg != want {
 		t.Errorf("cfg = %+v, want %+v", cfg, want)
 	}

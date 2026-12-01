@@ -3,6 +3,7 @@ package environment
 import (
 	"fmt"
 	"maps"
+	"strings"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -127,6 +128,7 @@ func podSpec(env *t3codev1alpha1.T3Environment, cfg Config) corev1.PodSpec {
 					{Name: "T3CODE_ADMIN_BASE_PATH", Value: AdminPathPrefix},
 					{Name: "T3CODE_ADMIN_LISTEN", Value: fmt.Sprintf(":%d", AdminPort)},
 					{Name: "T3CODE_ADMIN_T3_BASE_DIR", Value: T3BaseDir},
+					{Name: "T3CODE_ADMIN_USER_HEADER", Value: cfg.UserHeader},
 				},
 				Ports: []corev1.ContainerPort{{Name: "admin", ContainerPort: AdminPort, Protocol: corev1.ProtocolTCP}},
 				ReadinessProbe: &corev1.Probe{
@@ -176,17 +178,26 @@ func MutateNetworkPolicy(np *networkingv1.NetworkPolicy, env *t3codev1alpha1.T3E
 		PodSelector: metav1.LabelSelector{MatchLabels: Labels(env)},
 		PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress},
 		Ingress: []networkingv1.NetworkPolicyIngressRule{{
-			From: []networkingv1.NetworkPolicyPeer{{
-				NamespaceSelector: &metav1.LabelSelector{
-					MatchLabels: map[string]string{corev1.LabelMetadataName: cfg.IngressSourceNamespace()},
-				},
-			}},
+			From: ingressPeers(cfg),
 			Ports: []networkingv1.NetworkPolicyPort{
 				{Protocol: ptr.To(corev1.ProtocolTCP), Port: ptr.To(intstr.FromString("http"))},
 				{Protocol: ptr.To(corev1.ProtocolTCP), Port: ptr.To(intstr.FromString("admin"))},
 			},
 		}},
 	}
+}
+
+func ingressPeers(cfg Config) []networkingv1.NetworkPolicyPeer {
+	var peers []networkingv1.NetworkPolicyPeer
+	if ns := cfg.IngressSourceNamespace(); ns != "" {
+		peers = append(peers, networkingv1.NetworkPolicyPeer{
+			NamespaceSelector: &metav1.LabelSelector{MatchLabels: map[string]string{corev1.LabelMetadataName: ns}},
+		})
+	}
+	for _, cidr := range cfg.IngressCIDRs {
+		peers = append(peers, networkingv1.NetworkPolicyPeer{IPBlock: &networkingv1.IPBlock{CIDR: cidr}})
+	}
+	return peers
 }
 
 func NewMiddleware(namespace string) *unstructured.Unstructured {
@@ -200,21 +211,25 @@ func NewMiddleware(namespace string) *unstructured.Unstructured {
 func MutateMiddleware(mw *unstructured.Unstructured, env *t3codev1alpha1.T3Environment, cfg Config) error {
 	mw.SetLabels(withLabels(mw.GetLabels(), Labels(env)))
 	return unstructured.SetNestedMap(mw.Object, map[string]any{
-		"address":            cfg.AuthURL,
-		"trustForwardHeader": true,
-		"authResponseHeaders": []any{
-			"X-authentik-username",
-			"X-authentik-groups",
-			"X-authentik-email",
-			"X-authentik-name",
-			"X-authentik-uid",
-		},
+		"address":             cfg.TraefikForwardAuthURL,
+		"trustForwardHeader":  true,
+		"authResponseHeaders": authResponseHeaders(cfg),
 	}, "spec", "forwardAuth")
+}
+
+func authResponseHeaders(cfg Config) []any {
+	headers := []any{cfg.UserHeader}
+	if cfg.GroupsHeader != "" {
+		headers = append(headers, cfg.GroupsHeader)
+	}
+	return headers
 }
 
 func MutateHTTPRoute(route *gatewayv1.HTTPRoute, env *t3codev1alpha1.T3Environment, cfg Config) {
 	route.Labels = withLabels(route.Labels, Labels(env))
-	metav1.SetMetaDataAnnotation(&route.ObjectMeta, GatusEndpointAnnotation, "url: "+URL(env, cfg)+AdminHealthzPath)
+	for key, value := range cfg.RouteAnnotations {
+		metav1.SetMetaDataAnnotation(&route.ObjectMeta, key, strings.ReplaceAll(value, "{url}", URL(env, cfg)))
+	}
 	gatewayNamespace := gatewayv1.Namespace(cfg.GatewayNamespace)
 	route.Spec = gatewayv1.HTTPRouteSpec{
 		CommonRouteSpec: gatewayv1.CommonRouteSpec{
@@ -242,19 +257,26 @@ func MutateHTTPRoute(route *gatewayv1.HTTPRoute, env *t3codev1alpha1.T3Environme
 						Value: ptr.To(AdminPathPrefix),
 					},
 				}},
-				Filters: []gatewayv1.HTTPRouteFilter{{
-					Type: gatewayv1.HTTPRouteFilterExtensionRef,
-					ExtensionRef: &gatewayv1.LocalObjectReference{
-						Group: gatewayv1.Group(MiddlewareGVK.Group),
-						Kind:  gatewayv1.Kind(MiddlewareGVK.Kind),
-						Name:  MiddlewareName,
-					},
-				}},
+				Filters:     adminFilters(cfg),
 				BackendRefs: serviceBackend(AdminPort),
 			},
 			{BackendRefs: serviceBackend(ServerPort)},
 		},
 	}
+}
+
+func adminFilters(cfg Config) []gatewayv1.HTTPRouteFilter {
+	if !cfg.TraefikForwardAuth() {
+		return nil
+	}
+	return []gatewayv1.HTTPRouteFilter{{
+		Type: gatewayv1.HTTPRouteFilterExtensionRef,
+		ExtensionRef: &gatewayv1.LocalObjectReference{
+			Group: gatewayv1.Group(MiddlewareGVK.Group),
+			Kind:  gatewayv1.Kind(MiddlewareGVK.Kind),
+			Name:  MiddlewareName,
+		},
+	}}
 }
 
 func serviceBackend(port gatewayv1.PortNumber) []gatewayv1.HTTPBackendRef {

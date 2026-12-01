@@ -1,0 +1,16 @@
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: t3code-operator-auth
+  labels:
+    app.kubernetes.io/name: t3code-operator
+    app.kubernetes.io/instance: t3code-operator
+    app.kubernetes.io/component: web-admin
+spec:
+  forwardAuth:
+    address: http://forward-auth.auth.svc.cluster.local/verify
+    trustForwardHeader: true
+    authResponseHeaders:
+      - X-Forwarded-User
+      - X-Forwarded-Groups
