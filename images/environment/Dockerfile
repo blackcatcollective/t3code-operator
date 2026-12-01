@@ -20,6 +20,8 @@ FROM node:26.13.1-trixie-slim@sha256:abe7e5a82b61a8ef67b315b85497c9e65173387ccf2
 ARG CLAUDE_CODE_VERSION=2.1.332
 # renovate: datasource=npm depName=@openai/codex
 ARG CODEX_VERSION=0.172.0
+# Agent CLIs are proprietary, so the image only pins them; the entrypoint installs them into the home volume.
+ENV T3CODE_AGENT_PACKAGES="@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION} @openai/codex@${CODEX_VERSION}"
 # renovate: datasource=github-releases depName=jdx/mise
 ARG MISE_VERSION=2026.12.0
 # renovate: datasource=github-releases depName=cli/cli
@@ -43,9 +45,6 @@ RUN set -eux; \
 
 RUN curl -fsSL https://mise.run | MISE_VERSION="v${MISE_VERSION}" MISE_INSTALL_PATH=/usr/local/bin/mise sh \
   && mise --version
-
-RUN npm install -g "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" "@openai/codex@${CODEX_VERSION}" \
-  && npm cache clean --force
 
 # GitHub's published host keys (https://api.github.com/meta), trusted system-wide so git over SSH needs no prompt.
 COPY --chmod=0644 images/environment/ssh_known_hosts /etc/ssh/ssh_known_hosts
@@ -81,7 +80,7 @@ RUN set -eux; \
 COPY --from=admin-builder /out/t3code-admin /usr/local/bin/t3code-admin
 
 ENV HOME=/home/node \
-  PATH=/home/node/.local/bin:/home/node/.local/share/mise/shims:$PATH
+  PATH=/home/node/.local/bin:/home/node/.local/share/t3code/agents/bin:/home/node/.local/share/mise/shims:$PATH
 
 USER node
 WORKDIR /home/node
