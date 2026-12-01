@@ -1,0 +1,16 @@
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: t3code-operator
+  labels:
+    app.kubernetes.io/name: t3code-operator
+    app.kubernetes.io/instance: t3code-operator
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: t3code-operator
+subjects:
+  - kind: ServiceAccount
+    name: t3code-operator
+    namespace: t3code-operator

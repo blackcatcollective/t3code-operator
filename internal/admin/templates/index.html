@@ -1,0 +1,117 @@
+{{template "head" .}}
+<h1 class="sr-only">T3 Code admin</h1>
+<div class="admin">
+<nav class="sidenav" aria-label="Settings">
+<p>T3 Code</p>
+<a href="#devices">Paired devices</a>
+<a href="#start">Getting started</a>
+<p>Git</p>
+{{if .GitError}}<a href="#git">Git settings</a>{{else}}<a href="#git-identity">Git identity</a>
+<a href="#github-access">GitHub access</a>
+<a href="#ssh-key">SSH key</a>{{end}}
+</nav>
+<div>
+<section class="setting" id="devices">
+<header>
+<h2>Paired devices</h2>
+<p>Devices that can open T3 Code. Pair a new one with a single-use link or QR code.</p>
+<form class="pair-form" method="post" action="{{.BasePath}}/pair">
+<input name="label" maxlength="64" placeholder="Device name" aria-label="Device name" autocomplete="off">
+<button class="primary" type="submit">New pairing link</button>
+</form>
+</header>
+<div class="stack">
+{{if .Sessions}}
+<ul class="devices">
+{{range .Sessions}}
+<li class="device">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+<div>
+<div class="device-name">{{with .Client}}{{or .Label .Browser .DeviceType "Unlabeled device"}}{{end}}<span class="pill">{{.Method}}</span></div>
+{{with .Client}}{{if or .OS .IPAddress}}<div class="device-meta">{{with .OS}}<span>{{.}}</span>{{end}}{{with .IPAddress}}<span>{{.}}</span>{{end}}</div>{{end}}{{end}}
+</div>
+<div class="device-time">
+<div>{{with .LastConnectedAt}}Seen {{timestamp .}}{{else}}Never connected{{end}}</div>
+<div>Expires {{timestamp .ExpiresAt}}</div>
+</div>
+<form method="post" action="{{$.BasePath}}/sessions/{{.ID}}/revoke"><button class="danger" type="submit">Revoke</button></form>
+</li>
+{{end}}
+</ul>
+{{else}}
+<div class="empty">
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
+<p>No devices are paired yet. Create a pairing link to sign in to T3 Code from a browser or phone.</p>
+</div>
+{{end}}
+</div>
+</section>
+<section class="setting" id="start">
+<header>
+<h2>Getting started</h2>
+<p>From a paired device, sign in to the coding agents once. Their credentials live in your home volume.</p>
+</header>
+{{template "getting-started"}}
+</section>
+{{if .GitError}}
+<section class="setting" id="git">
+<header>
+<h2>Git</h2>
+</header>
+<p class="callout error">Could not read the git settings or SSH key. The error was logged by the admin container; fix ~/.gitconfig, ~/.config/t3code/gitconfig, or ~/.ssh/id_ed25519 from a terminal.</p>
+</section>
+{{else}}
+<section class="setting" id="git-identity">
+<header>
+<h2>Git identity</h2>
+<p>The name and email recorded on your commits.</p>
+</header>
+<form class="stack" method="post" action="{{.BasePath}}/git/identity">
+<div class="fields">
+<label class="field">Name <input name="name" value="{{.Git.Name}}" autocomplete="name"></label>
+<label class="field">Email <input type="email" name="email" value="{{.Git.Email}}" autocomplete="email"></label>
+</div>
+<div class="actions"><button type="submit">Save identity</button></div>
+</form>
+</section>
+<section class="setting" id="github-access">
+<header>
+<h2>GitHub access</h2>
+<p>How git authenticates when you push to or pull from GitHub.</p>
+</header>
+<form class="stack" method="post" action="{{.BasePath}}/git/auth">
+<fieldset class="options">
+<label class="option"><input type="radio" name="auth" value=""{{if eq .Git.Auth ""}} checked{{end}}><span><strong>Not configured</strong><small>Git uses whatever your own config sets up.</small></span></label>
+<label class="option"><input type="radio" name="auth" value="ssh"{{if eq .Git.Auth "ssh"}} checked{{end}}><span><strong>SSH key</strong><small>https://github.com/ remotes are rewritten to SSH and use the key below.</small></span></label>
+<label class="option"><input type="radio" name="auth" value="https"{{if eq .Git.Auth "https"}} checked{{end}}><span><strong>HTTPS through the GitHub CLI</strong><small>Git asks <code>gh</code> for credentials.</small></span></label>
+</fieldset>
+{{if .Git.AuthOverridden}}<p class="callout warn">Your own git config overrides this: GitHub remotes resolve to <code>{{.Git.GitHubURL}}</code>.</p>{{end}}
+{{if eq .Git.Auth "https"}}<p class="muted">Sign in by running <code>gh auth login</code> in a T3 Code terminal.</p>{{end}}
+<div class="actions"><button type="submit">Save access</button></div>
+</form>
+</section>
+<section class="setting" id="ssh-key">
+<header>
+<h2>SSH key</h2>
+<p>The key at ~/.ssh/id_ed25519 in this environment.</p>
+</header>
+<div class="stack">
+{{if .Git.PublicKey}}
+{{if .Git.KeyInsecure}}<p class="callout warn">~/.ssh/id_ed25519 is readable by other users, so ssh will refuse to use it. Run <code>chmod 600 ~/.ssh/id_ed25519</code> in a T3 Code terminal.</p>{{end}}
+<p>Add this public key to <a href="https://github.com/settings/ssh/new">your GitHub account</a>.</p>
+<div class="copy">
+<input readonly value="{{.Git.PublicKey}}" aria-label="SSH public key" onfocus="this.select()">
+<button type="button" data-copy>Copy</button>
+</div>
+{{else}}
+<div class="empty">
+<p>There is no SSH key yet. Generate one, then add its public key to GitHub.</p>
+<form method="post" action="{{.BasePath}}/git/ssh-key"><button type="submit">Generate key</button></form>
+</div>
+{{end}}
+</div>
+</section>
+{{end}}
+</div>
+</div>
+{{template "foot"}}

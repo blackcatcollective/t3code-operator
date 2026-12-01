@@ -1,0 +1,21 @@
+{{template "head" .}}
+<div class="page-head">
+<h1>Environments</h1>
+<a class="button primary" href="/new">New environment</a>
+</div>
+{{if .Envs}}
+<ul class="envs">
+{{range .Envs}}
+<li class="env">
+<div>
+<div class="env-name"><a href="/envs/{{.Name}}">{{.Name}}</a></div>
+<div class="env-meta"><span>{{.Owner}}</span>{{with .URL}}<span><a href="{{.}}">{{.}}</a></span>{{end}}</div>
+</div>
+<div class="pills">{{template "status-pills" .}}</div>
+</li>
+{{end}}
+</ul>
+{{else}}
+<div class="empty"><p>There are no environments yet.</p><a class="button primary" href="/new">New environment</a></div>
+{{end}}
+{{template "foot"}}

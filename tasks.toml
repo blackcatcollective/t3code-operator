@@ -1,0 +1,124 @@
+["lint:tasks"]
+description = "Validate mise task definitions"
+run = "mise tasks validate"
+
+[deps]
+description = "Download Go module dependencies"
+run = "go mod download"
+sources = ["go.mod", "go.sum"]
+outputs = { auto = true }
+
+[format]
+description = "Regenerate deepcopy code and CRD/RBAC manifests, then format Go sources"
+depends = ["deps"]
+run = [
+  "go generate ./...",
+  "go tool gofumpt -w .",
+  "go tool goimports -local github.com/tecnobrat/t3code-operator -w .",
+]
+
+["lint:modules"]
+description = "Verify the Go module graph is tidy and downloaded modules are intact"
+depends = ["deps"]
+wait_for = ["lint:tasks"]
+run = [
+  "go mod tidy",
+  "go mod verify",
+  "git diff --exit-code -- go.mod go.sum",
+]
+
+["lint:generated"]
+description = "Verify generated code, manifests, and formatting are up to date"
+depends = ["deps", "format"]
+wait_for = ["lint:modules"]
+run = [
+  "git diff --exit-code",
+  'test -z "$(git status --porcelain)"',
+]
+
+["lint:go"]
+description = "Run go vet and golangci-lint"
+depends = ["deps"]
+wait_for = ["lint:generated"]
+run = [
+  "go vet ./...",
+  "golangci-lint run",
+]
+
+["lint:yaml"]
+description = "Lint repository YAML without warnings"
+wait_for = ["lint:go"]
+run = "yamllint --strict ."
+
+["lint:actions"]
+description = "Lint GitHub Actions workflows and embedded shell"
+wait_for = ["lint:yaml"]
+run = "actionlint -color"
+
+["lint:shell"]
+description = "Lint repository shell scripts"
+wait_for = ["lint:actions"]
+run = "shellcheck images/environment/*.sh"
+
+["lint:kustomize"]
+description = "Render the deployment kustomization"
+wait_for = ["lint:shell"]
+run = "kustomize build deploy >/dev/null"
+
+["lint:kubernetes"]
+description = "Lint deployment manifests with kube-linter"
+wait_for = ["lint:kustomize"]
+run = "kube-linter lint deploy"
+
+[lint]
+description = "Run every task, module, generated-source, Go, YAML, workflow, shell, and deployment linter"
+depends = [
+  "lint:tasks",
+  "lint:modules",
+  "lint:generated",
+  "lint:go",
+  "lint:yaml",
+  "lint:actions",
+  "lint:shell",
+  "lint:kustomize",
+  "lint:kubernetes",
+]
+
+["scan:deps-config"]
+description = "Reject high-severity dependency vulnerabilities and misconfigurations"
+run = "trivy fs --scanners vuln,misconfig --severity HIGH,CRITICAL ."
+
+["scan:secrets"]
+description = "Reject committed secrets"
+run = "trivy fs --scanners secret ."
+
+[scan]
+description = "Run every security scan"
+depends = ["scan:deps-config", "scan:secrets"]
+
+[test]
+description = "Run the Go test suite (unit + envtest) with the race detector"
+depends = ["deps"]
+run = 'KUBEBUILDER_ASSETS="$(setup-envtest use "$ENVTEST_K8S_VERSION" -p path)" go test -race ./...'
+
+["test:coverage"]
+description = "Run race tests with coverage and JUnit reports"
+depends = ["deps"]
+wait_for = ["lint:kustomize", "lint:kubernetes", "scan"]
+run = [
+  'KUBEBUILDER_ASSETS="$(setup-envtest use "$ENVTEST_K8S_VERSION" -p path)" go tool gotestsum --junitfile=junit.xml -- -race -coverprofile=coverage.out ./...',
+  "go tool cover -func=coverage.out",
+]
+
+[build]
+description = "Build the operator binary"
+depends = ["deps"]
+wait_for = ["test:coverage"]
+run = [
+  "mkdir -p bin",
+  "go build -o bin/t3code-operator ./cmd/operator",
+]
+
+[check]
+description = "Run exactly what CI runs: every linter, coverage tests, the build, and security scans"
+depends = ["lint", "test:coverage", "build", "scan"]

@@ -1,0 +1,26 @@
+[tool_alias]
+trivy = "aqua:aquasecurity/trivy"
+uv = "aqua:astral-sh/uv"
+yamllint = "pypi:yamllint"
+
+[tools]
+actionlint = "1.7.12"
+go = "1.27.4"
+golangci-lint = "2.15.0"
+kube-linter = "0.8.3"
+kustomize = "5.8.3"
+python = "3.14.10"
+setup-envtest = "0.25.3"
+shellcheck = "0.11.0"
+trivy = "0.77.0"
+uv = { version = "0.13.10", depends = ["python"] }
+yamllint = { version = "1.38.0", depends = ["uv"], uvx = true }
+
+[env]
+ENVTEST_K8S_VERSION = "1.37.0"
+
+[settings]
+lockfile = true
+
+[task_config]
+includes = ["tasks.toml"]

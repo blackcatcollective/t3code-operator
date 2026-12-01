@@ -1,0 +1,100 @@
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: t3code-operator-web
+  labels:
+    app.kubernetes.io/name: t3code-operator
+    app.kubernetes.io/instance: t3code-operator
+    app.kubernetes.io/component: web-admin
+spec:
+  selector:
+    app.kubernetes.io/name: t3code-operator
+    app.kubernetes.io/instance: t3code-operator
+    app.kubernetes.io/component: controller
+  ports:
+    - name: http
+      port: 80
+      targetPort: web
+      protocol: TCP
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: t3code-operator-auth
+  labels:
+    app.kubernetes.io/name: t3code-operator
+    app.kubernetes.io/instance: t3code-operator
+    app.kubernetes.io/component: web-admin
+spec:
+  forwardAuth:
+    address: http://forward-auth.example.svc.cluster.local/auth
+    trustForwardHeader: true
+    authResponseHeaders:
+      - X-authentik-username
+      - X-authentik-groups
+      - X-authentik-email
+      - X-authentik-name
+      - X-authentik-uid
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: t3code-operator-web
+  labels:
+    app.kubernetes.io/name: t3code-operator
+    app.kubernetes.io/instance: t3code-operator
+    app.kubernetes.io/component: web-admin
+spec:
+  parentRefs:
+    - name: gateway
+      namespace: gateway-system
+  hostnames:
+    - t3.example.com
+  rules:
+    # Exact matches take precedence over the catch-all below, so only this path skips forwardAuth.
+    - matches:
+        - path:
+            type: Exact
+            value: /healthz
+          method: GET
+      backendRefs:
+        - name: t3code-operator-web
+          port: 80
+    - filters:
+        - type: ExtensionRef
+          extensionRef:
+            group: traefik.io
+            kind: Middleware
+            name: t3code-operator-auth
+      backendRefs:
+        - name: t3code-operator-web
+          port: 80
+---
+# The web admin trusts forwardAuth identity headers, so only Traefik may reach it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: t3code-operator
+  labels:
+    app.kubernetes.io/name: t3code-operator
+    app.kubernetes.io/instance: t3code-operator
+    app.kubernetes.io/component: web-admin
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: t3code-operator
+      app.kubernetes.io/instance: t3code-operator
+      app.kubernetes.io/component: controller
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: traefik
+      ports:
+        - port: web
+    - ports:
+        - port: metrics
+        - port: probes

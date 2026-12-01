@@ -1,0 +1,80 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: t3code-operator
+  labels:
+    app.kubernetes.io/name: t3code-operator
+    app.kubernetes.io/instance: t3code-operator
+    app.kubernetes.io/component: controller
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: t3code-operator
+      app.kubernetes.io/instance: t3code-operator
+      app.kubernetes.io/component: controller
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: t3code-operator
+        app.kubernetes.io/instance: t3code-operator
+        app.kubernetes.io/component: controller
+    spec:
+      serviceAccountName: t3code-operator
+      nodeSelector:
+        kubernetes.io/arch: amd64
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: operator
+          image: ghcr.io/tecnobrat/t3code-operator/operator:latest
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: ENVIRONMENT_IMAGE
+              value: ghcr.io/tecnobrat/t3code-operator/environment:latest
+            - name: NIGHTLY_ENVIRONMENT_IMAGE
+              value: ghcr.io/tecnobrat/t3code-operator/environment-nightly:latest
+            - name: ADMIN_GROUP
+              value: t3code-admins
+          args:
+            - --environment-image=$(ENVIRONMENT_IMAGE)
+            - --environment-nightly-image=$(NIGHTLY_ENVIRONMENT_IMAGE)
+            - --hostname-suffix=.t3.example.com
+            - --gateway-name=gateway
+            - --gateway-namespace=gateway-system
+            - --auth-url=http://forward-auth.example.svc.cluster.local/auth
+          ports:
+            - name: metrics
+              containerPort: 8080
+            - name: probes
+              containerPort: 8081
+            - name: web
+              containerPort: 8082
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: probes
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: probes
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi

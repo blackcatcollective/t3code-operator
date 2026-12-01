@@ -1,0 +1,19 @@
+{{template "head" .}}
+<div class="welcome">
+<h1>Welcome to T3 Code, {{.Owner}}</h1>
+<p class="muted">No devices are paired yet. Name the device you will use T3 Code from, and you will get a single-use pairing link and the steps to sign in to Claude Code and Codex.</p>
+<form class="stack" method="post" action="{{.BasePath}}/pair">
+<label class="field">Device name <input id="device-label" name="label" maxlength="64" placeholder="Work laptop" autocomplete="off" autofocus></label>
+<div class="actions"><button class="primary" type="submit">Create pairing link</button></div>
+</form>
+<p class="muted"><a href="{{.BasePath}}/?setup=skip">Skip to admin settings</a></p>
+</div>
+<script>
+(() => {
+  const ua = navigator.userAgent;
+  const browser = [["Edge", /Edg\//], ["Firefox", /Firefox\//], ["Chrome", /Chrome\//], ["Safari", /Safari\//]].find(([, re]) => re.test(ua));
+  const os = [["iPhone", /iPhone/], ["iPad", /iPad/], ["Android", /Android/], ["Mac", /Mac OS X/], ["Windows", /Windows/], ["Linux", /Linux/]].find(([, re]) => re.test(ua));
+  if (browser && os) document.getElementById("device-label").value = `${browser[0]} on ${os[0]}`;
+})();
+</script>
+{{template "foot"}}

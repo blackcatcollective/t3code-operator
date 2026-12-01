@@ -1,0 +1,12 @@
+---
+exit-code: 1
+ignorefile: .trivyignore.yaml
+pkg:
+  include-dev-deps: true
+scan:
+  skip-dirs:
+    - ".claude/worktrees"
+    - ".venv"
+    - "node_modules"
+  skip-files:
+    - ".claude/settings.local.json"

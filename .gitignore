@@ -1,0 +1,17 @@
+/bin/
+/dist/
+/.cache/
+/coverage.out
+/junit.xml
+*.test
+.env
+.env.local
+.idea/
+.vscode/
+*.swp
+
+/.claude/settings.local.json
+/.claude/worktrees/
+
+# Superpowers planning artifacts are local implementation aids.
+/docs/superpowers/
