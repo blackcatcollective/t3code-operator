@@ -5,6 +5,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -300,6 +301,25 @@ func TestMutateService(t *testing.T) {
 	}
 	if ports[1].Name != "admin" || ports[1].Port != AdminPort || ports[1].TargetPort != intstr.FromString("admin") {
 		t.Errorf("admin port = %+v", ports[1])
+	}
+}
+
+func TestMutateNetworkPolicyAdmitsOnlyTheGateway(t *testing.T) {
+	np := &networkingv1.NetworkPolicy{}
+	MutateNetworkPolicy(np, testEnv(), validConfig())
+	if np.Spec.PodSelector.MatchLabels[EnvironmentLabel] != "alice" || len(np.Spec.Ingress) != 1 {
+		t.Fatalf("spec = %+v", np.Spec)
+	}
+	from := np.Spec.Ingress[0].From
+	if len(from) != 1 || from[0].NamespaceSelector.MatchLabels[corev1.LabelMetadataName] != "gw-system" || from[0].PodSelector != nil {
+		t.Errorf("from = %+v, want only the gateway namespace", from)
+	}
+
+	cfg := validConfig()
+	cfg.IngressNamespace = "gw-proxies"
+	MutateNetworkPolicy(np, testEnv(), cfg)
+	if got := np.Spec.Ingress[0].From[0].NamespaceSelector.MatchLabels[corev1.LabelMetadataName]; got != "gw-proxies" {
+		t.Errorf("ingress namespace = %q, want the override", got)
 	}
 }
 

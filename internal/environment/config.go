@@ -12,7 +12,16 @@ type Config struct {
 	GatewayName      string
 	GatewayNamespace string
 	AuthURL          string
+	IngressNamespace string
 	ImagePullSecret  string
+}
+
+// IngressSourceNamespace is where the gateway's data plane runs; only it may reach environment pods.
+func (c Config) IngressSourceNamespace() string {
+	if c.IngressNamespace != "" {
+		return c.IngressNamespace
+	}
+	return c.GatewayNamespace
 }
 
 func (c Config) Validate() error {

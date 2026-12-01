@@ -105,6 +105,25 @@ func TestRejectsOtherUsers(t *testing.T) {
 	}
 }
 
+func TestRejectsCrossOriginPosts(t *testing.T) {
+	git := &fakeGit{}
+	h := newTestServerWithGit(paired(), git)
+	for _, site := range []string{"cross-site", "same-site"} {
+		req := httptest.NewRequest(http.MethodPost, "/_admin/git/identity", strings.NewReader("name=Mallory"))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set(UserHeader, "alice")
+		req.Header.Set("Sec-Fetch-Site", site)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("%s POST: status = %d, want 403", site, rec.Code)
+		}
+	}
+	if git.settings.Name != "" {
+		t.Errorf("identity changed to %q by a cross-origin request", git.settings.Name)
+	}
+}
+
 func TestBarePathRedirects(t *testing.T) {
 	rec := do(newTestServer(&fakeT3{}), http.MethodGet, "/_admin", "alice")
 	if rec.Code != http.StatusMovedPermanently || rec.Header().Get("Location") != "/_admin/" {

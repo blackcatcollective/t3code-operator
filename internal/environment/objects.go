@@ -6,6 +6,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -164,6 +165,27 @@ func MutateService(svc *corev1.Service, env *t3codev1alpha1.T3Environment) {
 	svc.Spec.Ports = []corev1.ServicePort{
 		{Name: "http", Port: ServerPort, TargetPort: intstr.FromString("http"), Protocol: corev1.ProtocolTCP},
 		{Name: "admin", Port: AdminPort, TargetPort: intstr.FromString("admin"), Protocol: corev1.ProtocolTCP},
+	}
+}
+
+// MutateNetworkPolicy admits only the gateway data plane: the admin sidecar trusts the identity header forwardAuth
+// sets, so any other in-cluster caller could forge it.
+func MutateNetworkPolicy(np *networkingv1.NetworkPolicy, env *t3codev1alpha1.T3Environment, cfg Config) {
+	np.Labels = withLabels(np.Labels, Labels(env))
+	np.Spec = networkingv1.NetworkPolicySpec{
+		PodSelector: metav1.LabelSelector{MatchLabels: Labels(env)},
+		PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress},
+		Ingress: []networkingv1.NetworkPolicyIngressRule{{
+			From: []networkingv1.NetworkPolicyPeer{{
+				NamespaceSelector: &metav1.LabelSelector{
+					MatchLabels: map[string]string{corev1.LabelMetadataName: cfg.IngressSourceNamespace()},
+				},
+			}},
+			Ports: []networkingv1.NetworkPolicyPort{
+				{Protocol: ptr.To(corev1.ProtocolTCP), Port: ptr.To(intstr.FromString("http"))},
+				{Protocol: ptr.To(corev1.ProtocolTCP), Port: ptr.To(intstr.FromString("admin"))},
+			},
+		}},
 	}
 }
 

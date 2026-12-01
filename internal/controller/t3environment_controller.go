@@ -7,6 +7,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -33,6 +34,7 @@ type T3EnvironmentReconciler struct {
 // +kubebuilder:rbac:groups=t3code.tecnobrat.com,resources=t3environments/finalizers,verbs=update
 // +kubebuilder:rbac:groups="",resources=namespaces;persistentvolumeclaims;serviceaccounts;services,verbs=get;list;watch;create;update;patch
 // +kubebuilder:rbac:groups=apps,resources=deployments,verbs=get;list;watch;create;update;patch
+// +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create;update;patch
 // +kubebuilder:rbac:groups=gateway.networking.k8s.io,resources=httproutes,verbs=get;list;watch;create;update;patch
 // +kubebuilder:rbac:groups=traefik.io,resources=middlewares,verbs=get;list;watch;create;update;patch
 
@@ -94,6 +96,14 @@ func (r *T3EnvironmentReconciler) reconcileObjects(ctx context.Context, env *t3c
 	service := &corev1.Service{ObjectMeta: objectMeta(environment.WorkloadName)}
 	if err := r.ensureOwned(ctx, env, service, func() error {
 		environment.MutateService(service, env)
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+
+	policy := &networkingv1.NetworkPolicy{ObjectMeta: objectMeta(environment.WorkloadName)}
+	if err := r.ensureOwned(ctx, env, policy, func() error {
+		environment.MutateNetworkPolicy(policy, env, r.Config)
 		return nil
 	}); err != nil {
 		return nil, err
@@ -175,6 +185,7 @@ func (r *T3EnvironmentReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		Owns(&corev1.ServiceAccount{}).
 		Owns(&appsv1.Deployment{}).
 		Owns(&corev1.Service{}).
+		Owns(&networkingv1.NetworkPolicy{}).
 		Owns(environment.NewMiddleware("")).
 		Owns(&gatewayv1.HTTPRoute{}).
 		Named("t3environment").

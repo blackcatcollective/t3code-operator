@@ -53,7 +53,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET "+s.BasePath+"/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
-	mux.Handle(s.BasePath+"/", s.requireOwner(owned))
+	mux.Handle(s.BasePath+"/", s.requireOwner(http.NewCrossOriginProtection().Handler(owned)))
 	mux.Handle("GET "+s.BasePath, http.RedirectHandler(s.BasePath+"/", http.StatusMovedPermanently))
 	return mux
 }

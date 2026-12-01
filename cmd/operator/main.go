@@ -37,6 +37,7 @@ func parseOptions(args []string, getenv func(string) string) (options, error) {
 	fs.StringVar(&o.env.GatewayName, "gateway-name", "", "Gateway that environment HTTPRoutes attach to")
 	fs.StringVar(&o.env.GatewayNamespace, "gateway-namespace", "", "Namespace of that Gateway")
 	fs.StringVar(&o.env.AuthURL, "auth-url", "", "Traefik forwardAuth address (Authentik outpost endpoint)")
+	fs.StringVar(&o.env.IngressNamespace, "ingress-namespace", "", "Namespace of the gateway data plane, the only one allowed to reach environment pods (default --gateway-namespace)")
 	fs.StringVar(&o.env.ImagePullSecret, "image-pull-secret", "", "Optional pull secret name for environment pods")
 	fs.StringVar(&o.metricsAddr, "metrics-bind-address", ":8080", "Metrics endpoint address")
 	fs.StringVar(&o.probeAddr, "health-probe-bind-address", ":8081", "Health probe endpoint address")

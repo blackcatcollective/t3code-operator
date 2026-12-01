@@ -15,6 +15,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -272,6 +273,14 @@ func TestReconcileCreatesEnvironment(t *testing.T) {
 			t.Errorf("%T is not controlled by the environment", obj)
 		}
 	}
+	policy := &networkingv1.NetworkPolicy{}
+	if err := k8sClient.Get(ctx, key(ns, environment.WorkloadName), policy); err != nil {
+		t.Fatal(err)
+	}
+	if controllerUID(policy) != env.UID || len(policy.Spec.Ingress) != 1 {
+		t.Errorf("NetworkPolicy ingress=%+v controlled=%v", policy.Spec.Ingress, controllerUID(policy) == env.UID)
+	}
+
 	middleware := environment.NewMiddleware(ns)
 	if err := k8sClient.Get(ctx, client.ObjectKeyFromObject(middleware), middleware); err != nil {
 		t.Fatal(err)
