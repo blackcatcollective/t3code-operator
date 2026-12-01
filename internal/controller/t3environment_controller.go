@@ -9,6 +9,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -48,6 +49,10 @@ func (r *T3EnvironmentReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	}
 
 	deployment, err := r.reconcileObjects(ctx, env)
+	// A conflict only means another writer got there first; the retry resolves it, so it is not a status-worthy error.
+	if apierrors.IsConflict(err) {
+		return ctrl.Result{}, err
+	}
 	if err != nil {
 		statusErr := r.updateStatus(ctx, env, metav1.ConditionFalse, "ReconcileError", err.Error())
 		return ctrl.Result{}, errors.Join(err, statusErr)

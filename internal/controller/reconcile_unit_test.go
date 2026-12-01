@@ -4,6 +4,11 @@ import (
 	"context"
 	"testing"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+
 	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -48,5 +53,32 @@ func TestReconcileWithoutTraefikCreatesNoMiddleware(t *testing.T) {
 	}
 	if len(middlewares.Items) != 0 {
 		t.Errorf("middlewares = %d, want none", len(middlewares.Items))
+	}
+}
+
+func TestReconcileConflictIsRetriedWithoutErrorStatus(t *testing.T) {
+	ctx := context.Background()
+	env := &t3codev1alpha1.T3Environment{ObjectMeta: metav1.ObjectMeta{Name: "carol"}}
+	conflict := apierrors.NewConflict(schema.GroupResource{Group: "apps", Resource: "deployments"}, "t3code", nil)
+	c := fake.NewClientBuilder().WithScheme(NewScheme()).WithObjects(env).
+		WithStatusSubresource(&t3codev1alpha1.T3Environment{}).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+				if _, ok := obj.(*appsv1.Deployment); ok {
+					return conflict
+				}
+				return c.Create(ctx, obj, opts...)
+			},
+		}).Build()
+	r := &T3EnvironmentReconciler{Client: c, Scheme: c.Scheme(), Config: testCfg}
+	if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: key("", "carol")}); !apierrors.IsConflict(err) {
+		t.Fatalf("err = %v, want the conflict returned for a retry", err)
+	}
+	got := &t3codev1alpha1.T3Environment{}
+	if err := c.Get(ctx, key("", "carol"), got); err != nil {
+		t.Fatal(err)
+	}
+	if cond := meta.FindStatusCondition(got.Status.Conditions, conditionReady); cond != nil {
+		t.Errorf("Ready = %+v, want no status written for a conflict", cond)
 	}
 }
