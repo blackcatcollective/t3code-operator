@@ -74,6 +74,12 @@ spec:
                   the identity header, allowed into the admin app. Defaults to the
                   resource name.
                 type: string
+              podPatch:
+                description: |-
+                  PodPatch is a strategic merge patch applied to the pod spec the operator generates, for settings it has no field
+                  for, such as volumes, environment variables and scheduling. The containers it can patch are t3code and admin.
+                type: object
+                x-kubernetes-preserve-unknown-fields: true
               resources:
                 description: |-
                   Resources for the environment container. CPU and memory quantities must not be negative and a request must not

@@ -141,6 +141,22 @@ example `claude`, `codex login`, `gh auth login`). Credentials persist on the ho
   `0.1.14-nightly.20261201.5564` on `nightly`. Remove it to follow the newest again.
 - `spec.image` replaces the channel's image entirely and is used as given; it must be built from the environment
   image, and it cannot be combined with `spec.version`.
+- `spec.podPatch` is a [strategic merge patch](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/update-api-object-kubectl-patch/)
+  for the generated pod spec, for anything without its own field. The containers are named `t3code` and `admin`, and
+  the pod must still meet the `restricted` Pod Security Standard. For example, to load a Secret into T3 Code's
+  environment and choose a node:
+
+  ```yaml
+  spec:
+    podPatch:
+      nodeSelector:
+        kubernetes.io/hostname: node-1
+      containers:
+        - name: t3code
+          envFrom:
+            - secretRef:
+                name: alice-agent-keys
+  ```
 
 ## Configuration
 

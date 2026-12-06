@@ -10,6 +10,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/utils/ptr"
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
@@ -576,5 +577,74 @@ func TestMutateDeploymentImageOverrideAppliesToAdmin(t *testing.T) {
 	MutateDeployment(d, env, validConfig(), Image(env, validConfig()))
 	if got := adminContainer(t, d).Image; got != "registry.example/custom:dev" {
 		t.Errorf("admin image = %q", got)
+	}
+}
+
+func patchedDeployment(patch string) (*appsv1.Deployment, error) {
+	env := testEnv()
+	env.Spec.PodPatch = &runtime.RawExtension{Raw: []byte(patch)}
+	d := &appsv1.Deployment{}
+	MutateDeployment(d, env, validConfig(), "registry.example/env:latest")
+	return d, PatchPodSpec(d, env)
+}
+
+func TestPatchPodSpecMergesIntoTheGeneratedSpec(t *testing.T) {
+	d, err := patchedDeployment(`{
+		"nodeSelector": {"kubernetes.io/hostname": "node-1"},
+		"volumes": [{"name": "secrets", "secret": {"secretName": "agent"}}],
+		"containers": [
+			{"name": "sidecar", "image": "registry.example/sidecar:1"},
+			{"name": "t3code", "env": [{"name": "EXTRA", "value": "1"}],
+				"volumeMounts": [{"name": "secrets", "mountPath": "/secrets"}]}
+		]
+	}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pod := d.Spec.Template.Spec
+	if pod.NodeSelector["kubernetes.io/hostname"] != "node-1" || len(pod.Volumes) != 2 || len(pod.Containers) != 3 {
+		t.Errorf("pod spec = %+v", pod)
+	}
+	if pod.SecurityContext == nil || *pod.SecurityContext.RunAsUser != UserID {
+		t.Errorf("security context = %+v, want the generated one", pod.SecurityContext)
+	}
+	for _, c := range pod.Containers {
+		if c.Name == WorkloadName && (envValue(c, "EXTRA") != "1" || envValue(c, "HOME") != HomeDir || len(c.VolumeMounts) != 2) {
+			t.Errorf("%s container = %+v", WorkloadName, c)
+		}
+	}
+	if admin := adminContainer(t, d); envValue(admin, "EXTRA") != "" || len(admin.VolumeMounts) != 1 {
+		t.Errorf("admin container = %+v, want it unpatched", admin)
+	}
+	if got := ServerImage(d); got != "registry.example/env:latest" {
+		t.Errorf("server image = %q", got)
+	}
+}
+
+func TestPatchPodSpecRemovesAContainer(t *testing.T) {
+	d, err := patchedDeployment(`{"containers": [{"name": "admin", "$patch": "delete"}]}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if containers := d.Spec.Template.Spec.Containers; len(containers) != 1 || containers[0].Name != WorkloadName {
+		t.Errorf("containers = %+v, want only %s", containers, WorkloadName)
+	}
+}
+
+func TestPatchPodSpecRejectsInvalidPatches(t *testing.T) {
+	for _, patch := range []string{
+		`{"volumes": "home"}`,
+		`{"nodeSelectors": {"a": "b"}}`,
+		`{"containers": [{"name": "t3code", "command": "sh"}]}`,
+		`{"containers": [{"name": "t3code", "volumeMount": []}]}`,
+		`{"containers": [{"image": "registry.example/unnamed:1"}]}`,
+	} {
+		d, err := patchedDeployment(patch)
+		if err == nil {
+			t.Errorf("%s: no error", patch)
+		}
+		if len(d.Spec.Template.Spec.Containers) != 2 {
+			t.Errorf("%s: the generated pod spec changed", patch)
+		}
 	}
 }

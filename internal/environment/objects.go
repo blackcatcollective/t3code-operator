@@ -1,6 +1,8 @@
 package environment
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"strings"
@@ -12,6 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/apimachinery/pkg/util/strategicpatch"
 	"k8s.io/utils/ptr"
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
 
@@ -67,6 +70,46 @@ func MutateDeployment(d *appsv1.Deployment, env *t3codev1alpha1.T3Environment, c
 	d.Spec.Strategy = appsv1.DeploymentStrategy{Type: appsv1.RecreateDeploymentStrategyType}
 	d.Spec.Template.Labels = withLabels(d.Spec.Template.Labels, labels)
 	d.Spec.Template.Spec = podSpec(env, cfg, image)
+}
+
+// PatchPodSpec applies the environment's spec.podPatch to the pod spec MutateDeployment generated.
+func PatchPodSpec(d *appsv1.Deployment, env *t3codev1alpha1.T3Environment) error {
+	if env.Spec.PodPatch == nil {
+		return nil
+	}
+	spec, err := patchPodSpec(d.Spec.Template.Spec, env.Spec.PodPatch.Raw)
+	if err != nil {
+		return fmt.Errorf("apply spec.podPatch: %w", err)
+	}
+	d.Spec.Template.Spec = spec
+	return nil
+}
+
+func patchPodSpec(spec corev1.PodSpec, patch []byte) (corev1.PodSpec, error) {
+	original, err := json.Marshal(spec)
+	if err != nil {
+		return corev1.PodSpec{}, err
+	}
+	merged, err := strategicpatch.StrategicMergePatch(original, patch, corev1.PodSpec{})
+	if err != nil {
+		return corev1.PodSpec{}, err
+	}
+	var patched corev1.PodSpec
+	decoder := json.NewDecoder(bytes.NewReader(merged))
+	decoder.DisallowUnknownFields()
+	err = decoder.Decode(&patched)
+	return patched, err
+}
+
+// ServerImage is the image the deployment's T3 Code container runs. spec.podPatch can reorder the containers, so it
+// looks the container up by name.
+func ServerImage(d *appsv1.Deployment) string {
+	for _, c := range d.Spec.Template.Spec.Containers {
+		if c.Name == WorkloadName {
+			return c.Image
+		}
+	}
+	return ""
 }
 
 // Image is the image an environment runs: spec.image as given, else its channel's image, tagged with spec.version

@@ -76,7 +76,7 @@ func (r *T3EnvironmentReconciler) Reconcile(ctx context.Context, req ctrl.Reques
 	}
 
 	status, reason, message := readiness(env, deployment)
-	return result, r.updateStatus(ctx, env, deployment.Spec.Template.Spec.Containers[0].Image, status, reason, message)
+	return result, r.updateStatus(ctx, env, environment.ServerImage(deployment), status, reason, message)
 }
 
 // image is the environment's image pinned to its current digest. When the registry cannot answer, the deployment
@@ -91,8 +91,8 @@ func (r *T3EnvironmentReconciler) image(ctx context.Context, env *t3codev1alpha1
 		return pinned
 	}
 	ctrl.LoggerFrom(ctx).Error(err, "cannot resolve the environment image digest", "image", image)
-	if containers := deployment.Spec.Template.Spec.Containers; len(containers) > 0 && strings.HasPrefix(containers[0].Image, image+"@") {
-		return containers[0].Image
+	if running := environment.ServerImage(deployment); strings.HasPrefix(running, image+"@") {
+		return running
 	}
 	return image
 }
@@ -128,7 +128,7 @@ func (r *T3EnvironmentReconciler) reconcileObjects(ctx context.Context, env *t3c
 	deployment := &appsv1.Deployment{ObjectMeta: objectMeta(environment.WorkloadName)}
 	if err := r.ensureOwned(ctx, env, deployment, func() error {
 		environment.MutateDeployment(deployment, env, r.Config, r.image(ctx, env, deployment))
-		return nil
+		return environment.PatchPodSpec(deployment, env)
 	}); err != nil {
 		return nil, err
 	}

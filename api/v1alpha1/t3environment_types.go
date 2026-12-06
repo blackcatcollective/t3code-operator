@@ -4,6 +4,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
 )
 
 // Channel is the upstream T3 Code release track an environment follows.
@@ -56,6 +57,12 @@ type T3EnvironmentSpec struct {
 	// +kubebuilder:validation:XValidation:rule="!has(self.requests) || !has(self.limits) || !('memory' in self.requests) || !('memory' in self.limits) || !quantity(string(self.requests['memory'])).isGreaterThan(quantity(string(self.limits['memory'])))",message="memory request must not exceed the memory limit"
 	// +optional
 	Resources corev1.ResourceRequirements `json:"resources,omitempty"`
+
+	// PodPatch is a strategic merge patch applied to the pod spec the operator generates, for settings it has no field
+	// for, such as volumes, environment variables and scheduling. The containers it can patch are t3code and admin.
+	// +kubebuilder:pruning:PreserveUnknownFields
+	// +optional
+	PodPatch *runtime.RawExtension `json:"podPatch,omitempty"`
 }
 
 type StorageSpec struct {

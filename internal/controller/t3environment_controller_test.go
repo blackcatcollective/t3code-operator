@@ -21,6 +21,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -571,5 +572,40 @@ func TestReconcileUnchangedEnvironmentSendsNoUpdates(t *testing.T) {
 	}
 	if len(updated) != 0 {
 		t.Errorf("reconciling an unchanged environment updated %v", updated)
+	}
+}
+
+func TestPodPatchReachesTheDeployment(t *testing.T) {
+	ctx := context.Background()
+	env := createEnvironment(t, "patched", func(env *t3codev1alpha1.T3Environment) {
+		env.Spec.PodPatch = &runtime.RawExtension{Raw: []byte(`{
+			"volumes": [{"name": "scratch", "emptyDir": {}}],
+			"containers": [
+				{"name": "sidecar", "image": "registry.test/sidecar:1"},
+				{"name": "t3code", "volumeMounts": [{"name": "scratch", "mountPath": "/scratch"}]}
+			]
+		}`)}
+	})
+	if pod := waitForDeployment(t, "t3code-env-patched").Spec.Template.Spec; len(pod.Containers) != 3 || len(pod.Volumes) != 2 {
+		t.Errorf("pod spec = %+v, want the patch applied", pod)
+	}
+	eventually(t, func() error {
+		if err := k8sClient.Get(ctx, key("", "patched"), env); err != nil {
+			return err
+		}
+		if env.Status.Image != testCfg.DefaultImage {
+			return fmt.Errorf("status image = %q, want the t3code container's", env.Status.Image)
+		}
+		return nil
+	})
+
+	patch := client.MergeFrom(env.DeepCopy())
+	env.Spec.PodPatch = &runtime.RawExtension{Raw: []byte(`{"volumes": "scratch"}`)}
+	if err := k8sClient.Patch(ctx, env, patch); err != nil {
+		t.Fatal(err)
+	}
+	expectReady(t, "patched", metav1.ConditionFalse, "ReconcileError")
+	if pod := waitForDeployment(t, "t3code-env-patched").Spec.Template.Spec; len(pod.Containers) != 3 {
+		t.Errorf("pod spec = %+v, want the last valid one", pod)
 	}
 }
