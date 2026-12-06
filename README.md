@@ -197,6 +197,9 @@ user's workstation, and anyone who can reach its admin page as able to act as th
   CNI that enforces NetworkPolicy. Egress is not restricted.
 - **T3 Code itself is protected by pairing.** `/` only accepts paired devices, and pairing links come from `/_admin`.
   Revoke lost devices there.
+- **Writing a `T3Environment` is pod access to its namespace.** `spec.podPatch` can run anything the `restricted` Pod
+  Security Standard allows there, including containers that mount its Secrets or a service account token. The web
+  admin does not expose it.
 - **The web admin can create environments for anyone.** Keep `--admin-group` small.
 - **Pod hardening is not isolation.** Pods run as non-root under the `restricted` Pod Security Standard, with no
   service account token. They are not a sandbox against a determined user on the same node.

@@ -1,8 +1,8 @@
 package environment
 
 import (
-	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"strings"
@@ -17,6 +17,7 @@ import (
 	"k8s.io/apimachinery/pkg/util/strategicpatch"
 	"k8s.io/utils/ptr"
 	gatewayv1 "sigs.k8s.io/gateway-api/apis/v1"
+	kjson "sigs.k8s.io/json"
 
 	t3codev1alpha1 "github.com/tecnobrat/t3code-operator/api/v1alpha1"
 )
@@ -95,10 +96,9 @@ func patchPodSpec(spec corev1.PodSpec, patch []byte) (corev1.PodSpec, error) {
 		return corev1.PodSpec{}, err
 	}
 	var patched corev1.PodSpec
-	decoder := json.NewDecoder(bytes.NewReader(merged))
-	decoder.DisallowUnknownFields()
-	err = decoder.Decode(&patched)
-	return patched, err
+	// encoding/json ignores case, so a key like volumemounts would replace volumeMounts instead of being rejected.
+	strictErrs, err := kjson.UnmarshalStrict(merged, &patched)
+	return patched, errors.Join(append(strictErrs, err)...)
 }
 
 // ServerImage is the image the deployment's T3 Code container runs. spec.podPatch can reorder the containers, so it

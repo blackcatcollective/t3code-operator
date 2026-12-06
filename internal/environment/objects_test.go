@@ -637,6 +637,7 @@ func TestPatchPodSpecRejectsInvalidPatches(t *testing.T) {
 		`{"nodeSelectors": {"a": "b"}}`,
 		`{"containers": [{"name": "t3code", "command": "sh"}]}`,
 		`{"containers": [{"name": "t3code", "volumeMount": []}]}`,
+		`{"containers": [{"name": "t3code", "volumemounts": [{"name": "home", "mountPath": "/data"}]}]}`,
 		`{"containers": [{"image": "registry.example/unnamed:1"}]}`,
 	} {
 		d, err := patchedDeployment(patch)
