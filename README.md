@@ -15,8 +15,9 @@ Each `T3Environment` named `<name>` reconciles into the namespace `t3code-env-<n
   logins, and is kept when the environment is deleted.
 - **Pod:** a single-replica Deployment that runs two containers from the environment image:
   - `t3 serve`, the T3 Code web app, at `/`. It is protected by T3 Code's own device pairing.
-  - `t3code-admin`, a small admin page at `/_admin`. The environment's owner uses it to create pairing links (with QR
-    codes), revoke paired devices, and set up git (identity, GitHub over SSH or HTTPS).
+  - `t3code-admin`, a small admin page at `/_admin`. The environment's owner uses it to connect devices, remove
+    them, and set up git (identity, GitHub over SSH or HTTPS). Set `T3CODE_ADMIN_MANAGE_GIT=false` on this container to
+    hide the git settings when something else manages git.
 - **Service and HTTPRoute:** a Service, and a Gateway API HTTPRoute that attaches to your Gateway. The route sets
   `X-Forwarded-Proto: https` on requests to T3 Code, because its device auth checks the request scheme and some
   gateways (Traefik) send `wss` on WebSocket upgrades.
@@ -127,9 +128,8 @@ spec:
       memory: 2Gi
 ```
 
-The environment comes up at `https://alice<hostname-suffix>`. To pair a browser or device, open `/_admin` on that
-host and create a pairing link or scan its QR code. Then sign in to your agents from the T3 Code terminal (for
-example `claude`, `codex login`, `gh auth login`). Credentials persist on the home volume.
+The environment comes up at `https://alice<hostname-suffix>`. To connect a browser or device, open `/_admin` on
+that host. Then set up your agents in T3 Code. Credentials persist on the home volume.
 
 - `spec.suspend: true` scales the environment to zero and keeps its data.
 - Deleting a `T3Environment` keeps its namespace and volume. Re-creating it with the same name reuses them; delete

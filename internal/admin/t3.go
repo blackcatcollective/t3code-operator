@@ -2,6 +2,7 @@ package admin
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 )
 
 type Pairing struct {
+	ID        string    `json:"id"`
 	PairURL   string    `json:"pairUrl"`
 	ExpiresAt time.Time `json:"expiresAt"`
 }
@@ -32,8 +34,24 @@ type Session struct {
 	LastConnectedAt *time.Time `json:"lastConnectedAt"`
 }
 
+// Name is what T3 Code's own settings call the device.
+func (c ClientInfo) Name() string {
+	if c.Label != "" {
+		return c.Label
+	}
+	if c.Browser != "" && c.OS != "" {
+		return c.Browser + " on " + c.OS
+	}
+	return cmp.Or(c.Browser, c.OS, "Unknown device")
+}
+
+// ExpiresSoon means the device has gone unused for most of its 30 days. T3 Code renews the ones in use.
+func (s Session) ExpiresSoon() bool { return time.Until(s.ExpiresAt) < 7*24*time.Hour }
+
 type T3 interface {
-	CreatePairing(ctx context.Context, label string) (Pairing, error)
+	CreatePairing(ctx context.Context) (Pairing, error)
+	// ListPairings returns the links that are neither used nor expired.
+	ListPairings(ctx context.Context) ([]Pairing, error)
 	ListSessions(ctx context.Context) ([]Session, error)
 	RevokeSession(ctx context.Context, id string) error
 }
@@ -45,10 +63,17 @@ type CLI struct {
 	BaseURL string
 }
 
-func (c CLI) CreatePairing(ctx context.Context, label string) (Pairing, error) {
+// CreatePairing sets no label, so T3 Code names the device itself.
+func (c CLI) CreatePairing(ctx context.Context) (Pairing, error) {
 	var p Pairing
-	err := c.runJSON(ctx, &p, "pairing", "create", "--base-url", c.BaseURL, "--label", label)
+	err := c.runJSON(ctx, &p, "pairing", "create", "--base-url", c.BaseURL)
 	return p, err
+}
+
+func (c CLI) ListPairings(ctx context.Context) ([]Pairing, error) {
+	var pairings []Pairing
+	err := c.runJSON(ctx, &pairings, "pairing", "list")
+	return pairings, err
 }
 
 func (c CLI) ListSessions(ctx context.Context) ([]Session, error) {

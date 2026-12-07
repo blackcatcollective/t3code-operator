@@ -4,11 +4,13 @@ import (
 	"context"
 	"embed"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"html/template"
 	"log/slog"
 	"net/http"
-	"strings"
+	"net/url"
+	"slices"
 	"time"
 
 	qrcode "github.com/skip2/go-qrcode"
@@ -16,18 +18,13 @@ import (
 	"github.com/tecnobrat/t3code-operator/internal/ui"
 )
 
-const (
-	cliTimeout = 30 * time.Second
-
-	skipSetupCookie    = "t3code-admin-skip-setup"
-	defaultDeviceLabel = "admin"
-	maxDeviceLabel     = 64
-)
+const cliTimeout = 30 * time.Second
 
 //go:embed templates/*.html
 var templateFS embed.FS
 
 var templates = template.Must(template.New("").Funcs(ui.Funcs()).Funcs(template.FuncMap{
+	"iso":       func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
 	"timestamp": func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04 UTC") },
 }).ParseFS(templateFS, "templates/*.html"))
 
@@ -35,19 +32,27 @@ type Server struct {
 	Owner      string
 	UserHeader string
 	BasePath   string
-	T3         T3
-	Git        Git
-	Log        *slog.Logger
+	// Host names this environment on the page.
+	Host string
+	T3   T3
+	// Git is nil when something else manages git in this environment, which hides its settings.
+	Git Git
+	Log *slog.Logger
 }
 
 func (s *Server) Handler() http.Handler {
 	owned := http.NewServeMux()
 	owned.HandleFunc("GET "+s.BasePath+"/{$}", s.index)
+	owned.HandleFunc("GET "+s.BasePath+"/devices", s.devices)
 	owned.HandleFunc("POST "+s.BasePath+"/pair", s.pair)
+	owned.HandleFunc("GET "+s.BasePath+"/pair/{id}", s.pairStatus)
 	owned.HandleFunc("POST "+s.BasePath+"/sessions/{id}/revoke", s.revoke)
-	owned.HandleFunc("POST "+s.BasePath+"/git/identity", s.setGitIdentity)
-	owned.HandleFunc("POST "+s.BasePath+"/git/auth", s.setGitAuth)
-	owned.HandleFunc("POST "+s.BasePath+"/git/ssh-key", s.generateSSHKey)
+	if s.Git != nil {
+		owned.HandleFunc("GET "+s.BasePath+"/git", s.git)
+		owned.HandleFunc("POST "+s.BasePath+"/git/identity", s.setGitIdentity)
+		owned.HandleFunc("POST "+s.BasePath+"/git/auth", s.setGitAuth)
+		owned.HandleFunc("POST "+s.BasePath+"/git/ssh-key", s.generateSSHKey)
+	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+s.BasePath+"/healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -69,95 +74,108 @@ func (s *Server) requireOwner(next http.Handler) http.Handler {
 }
 
 type page struct {
-	BasePath string
-	Owner    string
+	BasePath    string
+	Host        string
+	GitSettings bool
 }
 
-type indexData struct {
+type devicesData struct {
 	page
 	Sessions []Session
-	Git      GitSettings
-	GitError bool
 }
 
-func (s *Server) index(w http.ResponseWriter, r *http.Request) {
+func (s *Server) index(w http.ResponseWriter, r *http.Request) { s.renderDevices(w, r, "index.html") }
+
+// devices is the device list alone, which the page fetches when a pairing link ends.
+func (s *Server) devices(w http.ResponseWriter, r *http.Request) { s.renderDevices(w, r, "devices") }
+
+func (s *Server) renderDevices(w http.ResponseWriter, r *http.Request, name string) {
 	ctx, cancel := context.WithTimeout(r.Context(), cliTimeout)
 	defer cancel()
 	sessions, err := s.T3.ListSessions(ctx)
 	if err != nil {
-		s.fail(w, "list sessions", err)
+		s.fail(w, "list devices", err)
 		return
 	}
-	if len(sessions) == 0 && !s.setupSkipped(w, r) {
-		s.render(w, http.StatusOK, "onboarding.html", s.page())
-		return
-	}
-	data := indexData{page: s.page(), Sessions: sessions}
+	w.Header().Set("Cache-Control", "no-store")
+	s.render(w, http.StatusOK, name, devicesData{page: s.page(), Sessions: sessions})
+}
+
+type gitData struct {
+	page
+	Git      GitSettings
+	GitError bool
+}
+
+func (s *Server) git(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), cliTimeout)
+	defer cancel()
+	data := gitData{page: s.page()}
+	var err error
 	if data.Git, err = s.Git.Settings(ctx); err != nil {
 		s.Log.Error("admin action failed", "action", "read git settings", "error", err)
 		data.GitError = true
 	}
-	s.render(w, http.StatusOK, "index.html", data)
+	s.render(w, http.StatusOK, "git.html", data)
 }
 
-// setupSkipped remembers a skip for the browser session so settings forms, which redirect back to the bare index,
-// do not bounce the user into onboarding again.
-func (s *Server) setupSkipped(w http.ResponseWriter, r *http.Request) bool {
-	if _, err := r.Cookie(skipSetupCookie); err == nil {
-		return true
-	}
-	if r.URL.Query().Get("setup") != "skip" {
-		return false
-	}
-	http.SetCookie(w, &http.Cookie{
-		Name:     skipSetupCookie,
-		Value:    "1",
-		Path:     s.BasePath + "/",
-		Secure:   true,
-		HttpOnly: true,
-		SameSite: http.SameSiteLaxMode,
-	})
-	return true
-}
-
-type pairData struct {
-	page
-	Pairing   Pairing
-	QRCodeURI template.URL
+// pairLinks carries one single-use pairing link in the forms that each kind of device opens.
+type pairLinks struct {
+	ID string `json:"id"`
+	// Browser signs in the browser that opens it.
+	Browser string `json:"browser"`
+	// Desktop opens the T3 Code desktop app, which asks before it pairs.
+	Desktop string `json:"desktop"`
+	// QRCode opens the mobile app's "Add environment" screen, whose scanner then reads the pairing link from the same
+	// code. Holding the browser link instead would make a phone's camera sign in its browser and use the link up.
+	QRCode    string    `json:"qrCode"`
+	ExpiresAt time.Time `json:"expiresAt"`
 }
 
 func (s *Server) pair(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), cliTimeout)
 	defer cancel()
-	p, err := s.T3.CreatePairing(ctx, deviceLabel(r.PostFormValue("label")))
+	p, err := s.T3.CreatePairing(ctx)
 	if err != nil {
-		s.fail(w, "create pairing link", err)
+		s.fail(w, "create a pairing link", err)
 		return
 	}
-	png, err := qrcode.Encode(p.PairURL, qrcode.Medium, 320)
+	query := url.Values{"pairingUrl": {p.PairURL}}.Encode()
+	png, err := qrcode.Encode("t3code://connections/new?"+query, qrcode.Medium, 512)
 	if err != nil {
-		s.fail(w, "render QR code", err)
+		s.fail(w, "render the QR code", err)
 		return
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	s.render(w, http.StatusOK, "pair.html", pairData{
-		page:    s.page(),
-		Pairing: p,
-		// #nosec G203 -- the data URI is built from our own base64 PNG output.
-		QRCodeURI: template.URL("data:image/png;base64," + base64.StdEncoding.EncodeToString(png)),
+	s.renderJSON(w, pairLinks{
+		ID:        p.ID,
+		Browser:   p.PairURL,
+		Desktop:   "t3code://pair?" + query,
+		QRCode:    "data:image/png;base64," + base64.StdEncoding.EncodeToString(png),
+		ExpiresAt: p.ExpiresAt,
 	})
 }
 
-// deviceLabel strips leading dashes so the label can never be parsed as a `t3 auth` flag.
-func deviceLabel(raw string) string {
-	label := strings.TrimLeft(strings.Join(strings.Fields(raw), " "), "- ")
-	if runes := []rune(label); len(runes) > maxDeviceLabel {
-		label = string(runes[:maxDeviceLabel])
+// pairStatus is what the page polls: a link stops pending when a device uses it or it expires.
+func (s *Server) pairStatus(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), cliTimeout)
+	defer cancel()
+	pairings, err := s.T3.ListPairings(ctx)
+	if err != nil {
+		s.fail(w, "check the pairing link", err)
+		return
 	}
-	if label = strings.TrimSpace(label); label == "" {
-		return defaultDeviceLabel
+	id := r.PathValue("id")
+	s.renderJSON(w, struct {
+		Pending bool `json:"pending"`
+	}{slices.ContainsFunc(pairings, func(p Pairing) bool { return p.ID == id })})
+}
+
+func (s *Server) renderJSON(w http.ResponseWriter, data any) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json")
+	if err := json.NewEncoder(w).Encode(data); err != nil {
+		s.Log.Error("write response", "error", err)
 	}
-	return label
 }
 
 func (s *Server) revoke(w http.ResponseWriter, r *http.Request) {
@@ -177,7 +195,7 @@ func (s *Server) setGitIdentity(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "save git identity", err)
 		return
 	}
-	http.Redirect(w, r, s.BasePath+"/", http.StatusSeeOther)
+	http.Redirect(w, r, s.BasePath+"/git", http.StatusSeeOther)
 }
 
 func (s *Server) setGitAuth(w http.ResponseWriter, r *http.Request) {
@@ -192,7 +210,7 @@ func (s *Server) setGitAuth(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "save GitHub authentication", err)
 		return
 	}
-	http.Redirect(w, r, s.BasePath+"/", http.StatusSeeOther)
+	http.Redirect(w, r, s.BasePath+"/git", http.StatusSeeOther)
 }
 
 func (s *Server) generateSSHKey(w http.ResponseWriter, r *http.Request) {
@@ -202,7 +220,7 @@ func (s *Server) generateSSHKey(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, "generate SSH key", err)
 		return
 	}
-	http.Redirect(w, r, s.BasePath+"/", http.StatusSeeOther)
+	http.Redirect(w, r, s.BasePath+"/git", http.StatusSeeOther)
 }
 
 func (s *Server) fail(w http.ResponseWriter, action string, err error) {
@@ -213,7 +231,9 @@ func (s *Server) fail(w http.ResponseWriter, action string, err error) {
 	}{s.page(), action})
 }
 
-func (s *Server) page() page { return page{BasePath: s.BasePath, Owner: s.Owner} }
+func (s *Server) page() page {
+	return page{BasePath: s.BasePath, Host: s.Host, GitSettings: s.Git != nil}
+}
 
 func (s *Server) render(w http.ResponseWriter, status int, name string, data any) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
