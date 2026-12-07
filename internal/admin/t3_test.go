@@ -36,15 +36,26 @@ func readArgs(t *testing.T, path string) string {
 
 func TestCLICreatePairing(t *testing.T) {
 	cli, args := fakeBinary(t, `{"id":"p1","credential":"ABC","expiresAt":"2026-10-02T23:54:10.074Z","pairUrl":"https://alice-t3.example.dev/pair#token=ABC"}`, 0)
-	p, err := cli.CreatePairing(context.Background(), "MacBook")
+	p, err := cli.CreatePairing(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.PairURL != "https://alice-t3.example.dev/pair#token=ABC" || p.ExpiresAt.IsZero() {
+	if p.ID != "p1" || p.PairURL != "https://alice-t3.example.dev/pair#token=ABC" || p.ExpiresAt.IsZero() {
 		t.Errorf("pairing = %+v", p)
 	}
-	want := "auth pairing create --base-url https://alice-t3.example.dev --label MacBook --json --base-dir /home/node/.t3"
+	want := "auth pairing create --base-url https://alice-t3.example.dev --json --base-dir /home/node/.t3"
 	if got := readArgs(t, args); got != want {
+		t.Errorf("args = %q, want %q", got, want)
+	}
+}
+
+func TestCLIListPairings(t *testing.T) {
+	cli, args := fakeBinary(t, `[{"id":"p1","label":"x","expiresAt":"2026-10-02T23:54:10.074Z"}]`, 0)
+	pairings, err := cli.ListPairings(context.Background())
+	if err != nil || len(pairings) != 1 || pairings[0].ID != "p1" {
+		t.Errorf("pairings = %+v, err = %v", pairings, err)
+	}
+	if got, want := readArgs(t, args), "auth pairing list --json --base-dir /home/node/.t3"; got != want {
 		t.Errorf("args = %q, want %q", got, want)
 	}
 }

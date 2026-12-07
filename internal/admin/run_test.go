@@ -29,9 +29,13 @@ func TestConfigFromEnv(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Config{Owner: "alice", UserHeader: "X-Auth-User", BaseURL: "https://alice.t3.example.dev", BasePath: "/_admin", Listen: ":3774", BaseDir: "/home/node/.t3", Home: "/home/node"}
+	want := Config{Owner: "alice", UserHeader: "X-Auth-User", BaseURL: "https://alice.t3.example.dev", BasePath: "/_admin", Listen: ":3774", BaseDir: "/home/node/.t3", Home: "/home/node", ManageGit: true}
 	if cfg != want {
 		t.Errorf("cfg = %+v, want %+v", cfg, want)
+	}
+	vars["T3CODE_ADMIN_MANAGE_GIT"] = "false"
+	if cfg, _ = ConfigFromEnv(func(k string) string { return vars[k] }); cfg.ManageGit {
+		t.Error("T3CODE_ADMIN_MANAGE_GIT=false left the git settings on")
 	}
 }
 

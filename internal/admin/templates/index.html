@@ -1,117 +1,208 @@
 {{template "head" .}}
-<h1 class="sr-only">T3 Code admin</h1>
-<div class="admin">
-<nav class="sidenav" aria-label="Settings">
-<p>T3 Code</p>
-<a href="#devices">Paired devices</a>
-<a href="#start">Getting started</a>
-<p>Git</p>
-{{if .GitError}}<a href="#git">Git settings</a>{{else}}<a href="#git-identity">Git identity</a>
-<a href="#github-access">GitHub access</a>
-<a href="#ssh-key">SSH key</a>{{end}}
-</nav>
+<h1>Connect a device</h1>
+<p class="status" id="status" role="status">{{template "icon-check"}}<span></span><a href="" hidden>Reload</a></p>
+
+<div class="choices" id="choices">
+<button class="primary" id="this-device">{{template "icon-computer"}}<span>Connect this computer</span></button>
+<button id="phone">{{template "icon-phone"}}Connect a phone or tablet</button>
+<button id="browser">{{template "icon-browser"}}Use this browser</button>
+</div>
+
+<div class="step" id="step" hidden>
+<img id="qr" alt="Pairing QR code" hidden>
 <div>
-<section class="setting" id="devices">
-<header>
-<h2>Paired devices</h2>
-<p>Devices that can open T3 Code. Pair a new one with a single-use link or QR code.</p>
-<form class="pair-form" method="post" action="{{.BasePath}}/pair">
-<input name="label" maxlength="64" placeholder="Device name" aria-label="Device name" autocomplete="off">
-<button class="primary" type="submit">New pairing link</button>
-</form>
-</header>
-<div class="stack">
-{{if .Sessions}}
-<ul class="devices">
-{{range .Sessions}}
-<li class="device">
-<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
-<div>
-<div class="device-name">{{with .Client}}{{or .Label .Browser .DeviceType "Unlabeled device"}}{{end}}<span class="pill">{{.Method}}</span></div>
-{{with .Client}}{{if or .OS .IPAddress}}<div class="device-meta">{{with .OS}}<span>{{.}}</span>{{end}}{{with .IPAddress}}<span>{{.}}</span>{{end}}</div>{{end}}{{end}}
-</div>
-<div class="device-time">
-<div>{{with .LastConnectedAt}}Seen {{timestamp .}}{{else}}Never connected{{end}}</div>
-<div>Expires {{timestamp .ExpiresAt}}</div>
-</div>
-<form method="post" action="{{$.BasePath}}/sessions/{{.ID}}/revoke"><button class="danger" type="submit">Revoke</button></form>
-</li>
-{{end}}
-</ul>
-{{else}}
-<div class="empty">
-<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>
-<p>No devices are paired yet. Create a pairing link to sign in to T3 Code from a browser or phone.</p>
-</div>
-{{end}}
-</div>
-</section>
-<section class="setting" id="start">
-<header>
-<h2>Getting started</h2>
-<p>From a paired device, sign in to the coding agents once. Their credentials live in your home volume.</p>
-</header>
-{{template "getting-started"}}
-</section>
-{{if .GitError}}
-<section class="setting" id="git">
-<header>
-<h2>Git</h2>
-</header>
-<p class="callout error">Could not read the git settings or SSH key. The error was logged by the admin container; fix ~/.gitconfig, ~/.config/t3code/gitconfig, or ~/.ssh/id_ed25519 from a terminal.</p>
-</section>
-{{else}}
-<section class="setting" id="git-identity">
-<header>
-<h2>Git identity</h2>
-<p>The name and email recorded on your commits.</p>
-</header>
-<form class="stack" method="post" action="{{.BasePath}}/git/identity">
-<div class="fields">
-<label class="field">Name <input name="name" value="{{.Git.Name}}" autocomplete="name"></label>
-<label class="field">Email <input type="email" name="email" value="{{.Git.Email}}" autocomplete="email"></label>
-</div>
-<div class="actions"><button type="submit">Save identity</button></div>
-</form>
-</section>
-<section class="setting" id="github-access">
-<header>
-<h2>GitHub access</h2>
-<p>How git authenticates when you push to or pull from GitHub.</p>
-</header>
-<form class="stack" method="post" action="{{.BasePath}}/git/auth">
-<fieldset class="options">
-<label class="option"><input type="radio" name="auth" value=""{{if eq .Git.Auth ""}} checked{{end}}><span><strong>Not configured</strong><small>Git uses whatever your own config sets up.</small></span></label>
-<label class="option"><input type="radio" name="auth" value="ssh"{{if eq .Git.Auth "ssh"}} checked{{end}}><span><strong>SSH key</strong><small>https://github.com/ remotes are rewritten to SSH and use the key below.</small></span></label>
-<label class="option"><input type="radio" name="auth" value="https"{{if eq .Git.Auth "https"}} checked{{end}}><span><strong>HTTPS through the GitHub CLI</strong><small>Git asks <code>gh</code> for credentials.</small></span></label>
-</fieldset>
-{{if .Git.AuthOverridden}}<p class="callout warn">Your own git config overrides this: GitHub remotes resolve to <code>{{.Git.GitHubURL}}</code>.</p>{{end}}
-{{if eq .Git.Auth "https"}}<p class="muted">Sign in by running <code>gh auth login</code> in a T3 Code terminal.</p>{{end}}
-<div class="actions"><button type="submit">Save access</button></div>
-</form>
-</section>
-<section class="setting" id="ssh-key">
-<header>
-<h2>SSH key</h2>
-<p>The key at ~/.ssh/id_ed25519 in this environment.</p>
-</header>
-<div class="stack">
-{{if .Git.PublicKey}}
-{{if .Git.KeyInsecure}}<p class="callout warn">~/.ssh/id_ed25519 is readable by other users, so ssh will refuse to use it. Run <code>chmod 600 ~/.ssh/id_ed25519</code> in a T3 Code terminal.</p>{{end}}
-<p>Add this public key to <a href="https://github.com/settings/ssh/new">your GitHub account</a>.</p>
-<div class="copy">
-<input readonly value="{{.Git.PublicKey}}" aria-label="SSH public key" onfocus="this.select()">
-<button type="button" data-copy>Copy</button>
-</div>
-{{else}}
-<div class="empty">
-<p>There is no SSH key yet. Generate one, then add its public key to GitHub.</p>
-<form method="post" action="{{.BasePath}}/git/ssh-key"><button type="submit">Generate key</button></form>
-</div>
-{{end}}
-</div>
-</section>
-{{end}}
+<h2 id="step-title" tabindex="-1"></h2>
+<ol id="step-list"></ol>
+<p class="left" id="left"></p>
+<div class="next">
+<a class="button" id="again">Open T3 Code</a>
+<button id="copy" data-copy>Copy link</button>
+<a class="button" id="instead">Use this browser</a>
+<button class="quiet" id="cancel">Cancel</button>
 </div>
 </div>
+</div>
+
+<h2>Connected devices</h2>
+<ul class="devices" id="devices">{{template "devices" .}}</ul>
+{{if .GitSettings}}<p class="foot"><a href="{{.BasePath}}/git">Git settings</a></p>{{end}}
+
+<script>
+(() => {
+  const base = {{.BasePath}};
+  const $ = (id) => document.getElementById(id);
+  const ua = navigator.userAgent;
+  // iPadOS reports a Mac, but only an iPad has touch.
+  const mobile = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1) ? "iPad" : /Android/.test(ua) ? "device" : "";
+  const device = mobile || (/Macintosh/.test(ua) ? "Mac" : "computer");
+
+  const steps = {
+    desktop: { title: "Confirm in T3 Code", list: ["It asks to add this server."] },
+    // Store builds of the mobile app ignore the link in a URL, so it has to be pasted or scanned.
+    paste: { title: "Link copied", list: ["Open T3 Code and paste it into Address.", "Tap the checkmark at the top."] },
+    copy: { title: "Copy the link", list: ["Open T3 Code and paste it into Address.", "Tap the checkmark at the top."] },
+    scan: { title: "Scan with your phone or tablet", list: ["Scan with the camera. This only opens T3 Code.", "In T3 Code, tap the scan box and scan this code again.", "Tap the checkmark at the top."] },
+  };
+
+  // The pending pairing link, and the choice that made it.
+  let links;
+  let chosen = $("this-device");
+  let timer;
+  let signedIn = false;
+  const rows = (root) => [...root.querySelectorAll("[data-id]")];
+
+  const createLinks = async () => {
+    const response = await fetch(`${base}/pair`, { method: "POST" });
+    if (!response.ok) throw new Error(response.statusText);
+    return (links = await response.json());
+  };
+
+  const choose = (text = "", kind = "") => {
+    clearInterval(timer);
+    links = undefined;
+    const refocus = $("step").contains(document.activeElement);
+    $("step").hidden = true;
+    $("choices").hidden = false;
+    if (refocus) chosen.focus();
+    $("status").className = `status ${kind}`;
+    $("status").querySelector("span").textContent = text;
+    $("status").querySelector("a").hidden = kind !== "error reload";
+  };
+
+  const wait = (kind, appLink) => {
+    $("choices").hidden = true;
+    $("step").hidden = false;
+    $("status").className = "status";
+    $("status").querySelector("span").textContent = "";
+    $("step-title").textContent = steps[kind].title;
+    $("step-list").replaceChildren(...steps[kind].list.map((text) => Object.assign(document.createElement("li"), { textContent: text })));
+    $("step-title").focus();
+    $("qr").hidden = kind !== "scan";
+    $("qr").src = links.qrCode;
+    $("again").hidden = !appLink;
+    $("again").href = appLink ?? "";
+    $("copy").dataset.copy = links.browser;
+    $("instead").hidden = kind !== "desktop";
+    $("instead").href = signedIn ? "/" : links.browser;
+    $("again").classList.toggle("primary", kind === "paste");
+    $("copy").classList.toggle("primary", kind === "copy");
+    $("copy").parentElement.prepend(kind === "copy" ? $("copy") : $("again"));
+    failures = 0;
+    clearInterval(timer);
+    timer = setInterval(tick, 2000);
+    tick();
+  };
+
+  const getDevices = async () => {
+    const response = await fetch(`${base}/devices`);
+    if (!response.ok || response.redirected) throw new Error(response.statusText);
+    const list = document.createElement("ul");
+    list.innerHTML = await response.text();
+    return list;
+  };
+
+  // Every await can outlive the link it is about: the user may cancel, or choose again.
+  let busy = false;
+  let failures = 0;
+  const tick = async () => {
+    const mine = links;
+    const seconds = Math.ceil((Date.parse(mine.expiresAt) - Date.now()) / 1000);
+    $("left").textContent = seconds > 60 ? `${Math.ceil(seconds / 60)} minutes left` : "less than a minute left";
+    if (busy || (document.hidden && seconds > 0)) return;
+    busy = true;
+    try {
+      const response = await fetch(`${base}/pair/${mine.id}`);
+      if (!response.ok) throw new Error(response.statusText);
+      const { pending } = await response.json();
+      failures = 0;
+      if (pending || links !== mine) return;
+      const list = await getDevices();
+      if (links !== mine) return;
+      const before = new Set(rows($("devices")).map((row) => row.dataset.id));
+      const [added] = rows(list).filter((row) => !before.has(row.dataset.id));
+      if (added) {
+        added.classList.add("new");
+        $("devices").replaceChildren(...list.children);
+        showTimes();
+        choose(`${added.querySelector("strong").textContent} is connected`, "ok");
+      } else if (seconds <= 0) {
+        choose("That code expired. Start again.", "error");
+      }
+    } catch {
+      // The sign-in in front of this page may have ended.
+      if (links === mine && ++failures === 3) choose("Lost contact with the server.", "error reload");
+    } finally {
+      busy = false;
+    }
+  };
+  document.addEventListener("visibilitychange", () => { if (!document.hidden && links && !$("step").hidden) tick(); });
+
+  const on = (id, action) => $(id).addEventListener("click", async () => {
+    chosen = $(id);
+    const buttons = [...$("choices").children];
+    buttons.forEach((button) => { button.disabled = true; });
+    try {
+      await action();
+    } catch {
+      choose("Could not create a link.", "error reload");
+    } finally {
+      buttons.forEach((button) => { button.disabled = false; });
+    }
+  });
+
+  on("this-device", async () => {
+    const pending = createLinks();
+    if (!mobile) {
+      const { desktop } = await pending;
+      wait("desktop", desktop);
+      location.href = desktop;
+      return;
+    }
+    // Safari only allows a copy that starts inside the tap, so the link arrives as a promise.
+    const text = pending.then((l) => new Blob([l.browser], { type: "text/plain" }));
+    const copy = async () => navigator.clipboard.write([new ClipboardItem({ "text/plain": text })]);
+    const copied = await copy().then(() => true, () => false);
+    await pending;
+    wait(copied ? "paste" : "copy", "t3code://connections/new");
+  });
+  on("phone", async () => { await createLinks(); wait("scan"); });
+  on("browser", async () => { location.href = signedIn ? "/" : (await createLinks()).browser; });
+  $("cancel").addEventListener("click", () => choose());
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    if ($("step").hidden) document.querySelector(".asking [data-keep]")?.click();
+    else choose();
+  });
+
+  $("this-device").querySelector("span").textContent = `Connect this ${device}`;
+  if (mobile) {
+    $("this-device").querySelector(".icon").replaceWith($("phone").querySelector(".icon"));
+    $("phone").remove();
+    $("browser").style.gridColumn = "1 / -1";
+  }
+
+  fetch("/api/auth/session").then((r) => r.json()).then((session) => {
+    signedIn = session.authenticated === true;
+  }).catch(() => {});
+
+  const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
+  const showTimes = () => document.querySelectorAll("time").forEach((time) => {
+    const minutes = (Date.parse(time.dateTime) - Date.now()) / 60_000;
+    const [value, unit] = Math.abs(minutes) < 60 ? [minutes, "minute"] : Math.abs(minutes) < 1440 ? [minutes / 60, "hour"] : [minutes / 1440, "day"];
+    time.textContent = Math.abs(minutes) < 1 ? "just now" : relative.format(Math.trunc(value), unit);
+    time.title = new Date(time.dateTime).toLocaleString();
+  });
+  showTimes();
+
+  $("devices").addEventListener("click", (e) => {
+    const button = e.target.closest("[data-ask], [data-keep]");
+    if (!button) return;
+    const asking = "ask" in button.dataset;
+    const form = button.form;
+    form.closest("li").classList.toggle("asking", asking);
+    [...form.elements].forEach((b) => { b.hidden = "ask" in b.dataset === asking; });
+    form.querySelector(asking ? "[data-keep]" : "[data-ask]").focus();
+  });
+})();
+</script>
 {{template "foot"}}

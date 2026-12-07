@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -17,16 +18,14 @@ const testUserHeader = "X-Auth-User"
 
 type fakeT3 struct {
 	pairing  Pairing
-	label    string
 	sessions []Session
 	revoked  []string
 	err      error
 }
 
-func (f *fakeT3) CreatePairing(_ context.Context, label string) (Pairing, error) {
-	f.label = label
-	return f.pairing, f.err
-}
+func (f *fakeT3) ListPairings(context.Context) ([]Pairing, error) { return []Pairing{f.pairing}, f.err }
+
+func (f *fakeT3) CreatePairing(context.Context) (Pairing, error) { return f.pairing, f.err }
 
 func paired() *fakeT3 { return &fakeT3{sessions: []Session{{ID: "sess-1"}}} }
 
@@ -65,7 +64,7 @@ func newTestServer(t3 *fakeT3) http.Handler {
 }
 
 func newTestServerWithGit(t3 *fakeT3, git *fakeGit) http.Handler {
-	s := &Server{Owner: "alice", UserHeader: testUserHeader, BasePath: "/_admin", T3: t3, Git: git, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	s := &Server{Owner: "alice", UserHeader: testUserHeader, BasePath: "/_admin", Host: "alice.t3.example.dev", T3: t3, Git: git, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	return s.Handler()
 }
 
@@ -95,6 +94,9 @@ func TestRejectsOtherUsers(t *testing.T) {
 	for _, tc := range []struct{ method, path, user string }{
 		{http.MethodGet, "/_admin/", ""},
 		{http.MethodGet, "/_admin/", "mallory"},
+		{http.MethodGet, "/_admin/devices", "mallory"},
+		{http.MethodGet, "/_admin/pair/abc", "mallory"},
+		{http.MethodGet, "/_admin/git", "mallory"},
 		{http.MethodPost, "/_admin/pair", "mallory"},
 		{http.MethodPost, "/_admin/sessions/abc/revoke", ""},
 		{http.MethodPost, "/_admin/git/identity", "mallory"},
@@ -133,32 +135,33 @@ func TestBarePathRedirects(t *testing.T) {
 	}
 }
 
-func TestIndexListsSessions(t *testing.T) {
+func TestIndexListsDevices(t *testing.T) {
 	last := time.Date(2026, 10, 1, 12, 0, 0, 0, time.UTC)
-	t3 := &fakeT3{sessions: []Session{{
-		ID:              "sess-1",
-		Method:          "browser-session-cookie",
-		Client:          ClientInfo{Browser: "Firefox", OS: "Linux"},
-		ExpiresAt:       time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC),
-		LastConnectedAt: &last,
-	}}}
-	rec := do(newTestServer(t3), http.MethodGet, "/_admin/", "alice")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", rec.Code)
-	}
-	body := rec.Body.String()
-	for _, want := range []string{"Firefox", "<span>Linux</span>", "Seen 2026-10-01 12:00 UTC", "Expires 2026-11-01 00:00 UTC", `<span class="owner-name">alice</span>`, "<h1", `action="/_admin/sessions/sess-1/revoke"`, `action="/_admin/pair"`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("body missing %q", want)
+	t3 := &fakeT3{sessions: []Session{
+		{ID: "sess-1", Client: ClientInfo{Browser: "Firefox", OS: "Linux"}, ExpiresAt: time.Now().Add(20 * 24 * time.Hour), LastConnectedAt: &last},
+		{ID: "sess-2", Client: ClientInfo{Label: "T3 Code Desktop", OS: "macOS"}, ExpiresAt: time.Now().Add(24 * time.Hour)},
+	}}
+	// The page polls the list alone, so both must show the same devices.
+	for _, path := range []string{"/_admin/", "/_admin/devices"} {
+		rec := do(newTestServer(t3), http.MethodGet, path, "alice")
+		if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("%s: status = %d, Cache-Control = %q", path, rec.Code, rec.Header().Get("Cache-Control"))
+		}
+		body := rec.Body.String()
+		for _, want := range []string{"Firefox on Linux", `used <time datetime="2026-10-01T12:00:00Z">`, "T3 Code Desktop", "macOS, not used yet", `data-id="sess-1"`, `action="/_admin/sessions/sess-2/revoke"`} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s: body missing %q", path, want)
+			}
+		}
+		if got := strings.Count(body, ", expires "); got != 1 {
+			t.Errorf("%s: %d expiry warnings, want 1, for the device with a day left", path, got)
 		}
 	}
 }
 
-func TestPairRendersLinkAndQRCode(t *testing.T) {
-	t3 := &fakeT3{pairing: Pairing{
-		PairURL:   "https://alice-t3.example.dev/pair#token=ABC123",
-		ExpiresAt: time.Date(2026, 10, 2, 12, 5, 0, 0, time.UTC),
-	}}
+func TestPairReturnsALinkForEachKindOfDevice(t *testing.T) {
+	expires := time.Date(2026, 10, 2, 12, 5, 0, 0, time.UTC)
+	t3 := &fakeT3{pairing: Pairing{ID: "p1", PairURL: "https://alice-t3.example.dev/pair#token=ABC123", ExpiresAt: expires}}
 	rec := do(newTestServer(t3), http.MethodPost, "/_admin/pair", "alice")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
@@ -166,77 +169,51 @@ func TestPairRendersLinkAndQRCode(t *testing.T) {
 	if rec.Header().Get("Cache-Control") != "no-store" {
 		t.Errorf("Cache-Control = %q, want no-store", rec.Header().Get("Cache-Control"))
 	}
-	body := rec.Body.String()
-	for _, want := range []string{`value="https://alice-t3.example.dev/pair#token=ABC123"`, `src="data:image/png;base64,`, "2026-10-02 12:05 UTC"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("body missing %q", want)
+	var links pairLinks
+	if err := json.Unmarshal(rec.Body.Bytes(), &links); err != nil {
+		t.Fatal(err)
+	}
+	if links.ID != "p1" || links.Browser != t3.pairing.PairURL || !links.ExpiresAt.Equal(expires) || !strings.HasPrefix(links.QRCode, "data:image/png;base64,") {
+		t.Errorf("links = %+v", links)
+	}
+	desktop, err := url.Parse(links.Desktop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if desktop.Scheme != "t3code" || desktop.Host != "pair" || desktop.Query().Get("pairingUrl") != t3.pairing.PairURL {
+		t.Errorf("desktop link = %q", links.Desktop)
+	}
+}
+
+func TestPairStatus(t *testing.T) {
+	h := newTestServer(&fakeT3{pairing: Pairing{ID: "p1"}})
+	for id, want := range map[string]string{"p1": `{"pending":true}`, "p2": `{"pending":false}`} {
+		rec := do(h, http.MethodGet, "/_admin/pair/"+id, "alice")
+		if got := strings.TrimSpace(rec.Body.String()); rec.Code != http.StatusOK || got != want {
+			t.Errorf("%s: status = %d, body = %s, want %s", id, rec.Code, got, want)
 		}
 	}
 }
 
-func TestIndexOnboardsWhenNoDevicesArePaired(t *testing.T) {
-	rec := do(newTestServer(&fakeT3{}), http.MethodGet, "/_admin/", "alice")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", rec.Code)
-	}
-	body := rec.Body.String()
-	for _, want := range []string{"Welcome to T3 Code, alice", `name="label"`, `action="/_admin/pair"`, `href="/_admin/?setup=skip"`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("body missing %q", want)
-		}
-	}
-	if strings.Contains(body, `action="/_admin/git/identity"`) {
-		t.Error("settings shown during onboarding")
+func TestPairIsNotAGet(t *testing.T) {
+	if rec := do(newTestServer(&fakeT3{}), http.MethodGet, "/_admin/pair", "alice"); rec.Code != http.StatusMethodNotAllowed {
+		t.Errorf("status = %d, want 405: a page load must not create a link", rec.Code)
 	}
 }
 
-func TestIndexSkipsOnboarding(t *testing.T) {
-	h := newTestServer(&fakeT3{})
-	rec := do(h, http.MethodGet, "/_admin/?setup=skip", "alice")
-	body := rec.Body.String()
-	for _, want := range []string{`class="sidenav"`, "No devices are paired yet", `action="/_admin/git/identity"`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("body missing %q", want)
-		}
+func TestGitSettingsCanBeOff(t *testing.T) {
+	h := (&Server{Owner: "alice", UserHeader: testUserHeader, BasePath: "/_admin", T3: paired(), Log: slog.New(slog.DiscardHandler)}).Handler()
+	if body := do(h, http.MethodGet, "/_admin/", "alice").Body.String(); strings.Contains(body, "Git settings") {
+		t.Error("git settings linked")
 	}
-	cookies := rec.Result().Cookies()
-	if len(cookies) != 1 || cookies[0].Path != "/_admin/" || !cookies[0].HttpOnly {
-		t.Fatalf("cookies = %+v, want one HttpOnly skip cookie on /_admin/", cookies)
-	}
-
-	req := httptest.NewRequest(http.MethodGet, "/_admin/", nil)
-	req.Header.Set(testUserHeader, "alice")
-	req.AddCookie(cookies[0])
-	next := httptest.NewRecorder()
-	h.ServeHTTP(next, req)
-	if strings.Contains(next.Body.String(), "Welcome to T3 Code") {
-		t.Error("onboarding shown again after skipping")
-	}
-}
-
-func TestPairShowsGettingStarted(t *testing.T) {
-	t3 := &fakeT3{pairing: Pairing{PairURL: "https://alice-t3.example.dev/pair#token=ABC123"}}
-	body := do(newTestServer(t3), http.MethodPost, "/_admin/pair", "alice").Body.String()
-	for _, want := range []string{"Toggle terminal drawer", "<kbd>J</kbd>", `value="claude auth login"`, `value="codex login --device-auth"`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("body missing %q", want)
-		}
-	}
-}
-
-func TestPairLabelsTheDevice(t *testing.T) {
-	for _, tc := range []struct{ in, want string }{
-		{"", "admin"},
-		{"   ", "admin"},
-		{"  Work   laptop ", "Work laptop"},
-		{"--base-dir /tmp", "base-dir /tmp"},
-		{"- -", "admin"},
-		{strings.Repeat("é", 70), strings.Repeat("é", 64)},
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodGet, "/_admin/git"},
+		{http.MethodPost, "/_admin/git/identity"},
+		{http.MethodPost, "/_admin/git/auth"},
+		{http.MethodPost, "/_admin/git/ssh-key"},
 	} {
-		t3 := &fakeT3{pairing: Pairing{PairURL: "https://alice-t3.example.dev/pair#token=ABC123"}}
-		doForm(newTestServer(t3), http.MethodPost, "/_admin/pair", "alice", url.Values{"label": {tc.in}})
-		if t3.label != tc.want {
-			t.Errorf("label %q: got %q, want %q", tc.in, t3.label, tc.want)
+		if rec := do(h, tc.method, tc.path, "alice"); rec.Code != http.StatusNotFound {
+			t.Errorf("%s %s: status = %d, want 404", tc.method, tc.path, rec.Code)
 		}
 	}
 }
@@ -256,6 +233,7 @@ func TestCLIErrorsRenderServerError(t *testing.T) {
 	h := newTestServer(&fakeT3{err: errors.New("boom")})
 	for _, tc := range []struct{ method, path string }{
 		{http.MethodGet, "/_admin/"},
+		{http.MethodGet, "/_admin/pair/x"},
 		{http.MethodPost, "/_admin/pair"},
 		{http.MethodPost, "/_admin/sessions/x/revoke"},
 	} {
@@ -273,9 +251,9 @@ func TestPairQRCodeFailureRendersServerError(t *testing.T) {
 	}
 }
 
-func TestIndexShowsGitSettings(t *testing.T) {
+func TestGitShowsGitSettings(t *testing.T) {
 	git := &fakeGit{settings: GitSettings{Name: "Alice", Email: "alice@example.dev", Auth: GitAuthSSH, PublicKey: "ssh-ed25519 AAAA alice@t3"}}
-	rec := do(newTestServerWithGit(paired(), git), http.MethodGet, "/_admin/", "alice")
+	rec := do(newTestServerWithGit(paired(), git), http.MethodGet, "/_admin/git", "alice")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}
@@ -290,24 +268,24 @@ func TestIndexShowsGitSettings(t *testing.T) {
 	}
 }
 
-func TestIndexWarnsWhenUserConfigOverridesAuth(t *testing.T) {
+func TestGitWarnsWhenUserConfigOverridesAuth(t *testing.T) {
 	git := &fakeGit{settings: GitSettings{Auth: GitAuthHTTPS, GitHubURL: "ssh://git@github.com/owner/repo.git"}}
-	body := do(newTestServerWithGit(paired(), git), http.MethodGet, "/_admin/", "alice").Body.String()
+	body := do(newTestServerWithGit(paired(), git), http.MethodGet, "/_admin/git", "alice").Body.String()
 	if !strings.Contains(body, "overrides this") || !strings.Contains(body, "ssh://git@github.com/owner/repo.git") {
 		t.Error("override warning missing")
 	}
 }
 
-func TestIndexWarnsAboutInsecureKey(t *testing.T) {
+func TestGitWarnsAboutInsecureKey(t *testing.T) {
 	git := &fakeGit{settings: GitSettings{PublicKey: "ssh-ed25519 AAAA", KeyInsecure: true}}
-	if body := do(newTestServerWithGit(paired(), git), http.MethodGet, "/_admin/", "alice").Body.String(); !strings.Contains(body, "chmod 600") {
+	if body := do(newTestServerWithGit(paired(), git), http.MethodGet, "/_admin/git", "alice").Body.String(); !strings.Contains(body, "chmod 600") {
 		t.Error("insecure key warning missing")
 	}
 }
 
-func TestIndexOffersKeyGenerationAndGhHint(t *testing.T) {
+func TestGitOffersKeyGenerationAndGhHint(t *testing.T) {
 	git := &fakeGit{settings: GitSettings{Auth: GitAuthHTTPS}}
-	body := do(newTestServerWithGit(paired(), git), http.MethodGet, "/_admin/", "alice").Body.String()
+	body := do(newTestServerWithGit(paired(), git), http.MethodGet, "/_admin/git", "alice").Body.String()
 	for _, want := range []string{`action="/_admin/git/ssh-key"`, "gh auth login", `value="https" checked`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("body missing %q", want)
@@ -327,7 +305,7 @@ func TestGitFormsSaveAndRedirect(t *testing.T) {
 		{"/_admin/git/ssh-key", nil},
 	} {
 		rec := doForm(h, http.MethodPost, tc.path, "alice", tc.form)
-		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/_admin/" {
+		if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/_admin/git" {
 			t.Errorf("%s: status = %d location = %q", tc.path, rec.Code, rec.Header().Get("Location"))
 		}
 	}
@@ -367,17 +345,11 @@ func TestGitErrorsRenderServerError(t *testing.T) {
 	}
 }
 
-func TestIndexSurvivesGitErrors(t *testing.T) {
-	t3 := &fakeT3{sessions: []Session{{ID: "sess-1"}}}
-	rec := do(newTestServerWithGit(t3, &fakeGit{err: errors.New("bad config")}), http.MethodGet, "/_admin/", "alice")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200", rec.Code)
-	}
+func TestGitPageSurvivesGitErrors(t *testing.T) {
+	rec := do(newTestServerWithGit(paired(), &fakeGit{err: errors.New("bad config")}), http.MethodGet, "/_admin/git", "alice")
 	body := rec.Body.String()
-	for _, want := range []string{"Could not read the git settings", `action="/_admin/sessions/sess-1/revoke"`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("body missing %q", want)
-		}
+	if rec.Code != http.StatusOK || !strings.Contains(body, "Could not read the git settings") {
+		t.Errorf("status = %d, want 200 with the error explained", rec.Code)
 	}
 	if strings.Contains(body, `action="/_admin/git/identity"`) {
 		t.Error("git forms shown despite the read error")

@@ -1,0 +1,18 @@
+{{define "devices"}}
+{{- range .Sessions}}
+<li data-id="{{.ID}}">
+{{if eq .Method "browser-session-cookie"}}{{template "icon-browser"}}{{else if or (eq .Client.DeviceType "mobile") (eq .Client.DeviceType "tablet")}}{{template "icon-phone"}}{{else}}{{template "icon-computer"}}{{end}}
+<div class="about">
+<strong>{{.Client.Name}}</strong>
+<small>{{if and .Client.Label .Client.OS}}{{.Client.OS}}, {{end}}{{with .LastConnectedAt}}used <time datetime="{{iso .}}">{{timestamp .}}</time>{{else}}not used yet{{end}}{{if .ExpiresSoon}}<span class="warn">, expires <time datetime="{{iso .ExpiresAt}}">{{timestamp .ExpiresAt}}</time></span>{{end}}</small>
+</div>
+<form method="post" action="{{$.BasePath}}/sessions/{{.ID}}/revoke">
+<button class="quiet" type="button" data-ask aria-label="Remove {{.Client.Name}}">Remove</button>
+<button type="button" data-keep hidden>Keep</button>
+<button class="danger" type="submit" hidden>Remove device</button>
+</form>
+</li>
+{{- else}}
+<li class="none">None yet</li>
+{{- end}}
+{{end}}
