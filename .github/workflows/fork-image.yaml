@@ -1,17 +1,18 @@
 ---
 name: Fork image
 
-# Only in this fork: publishes the operator image from main. Upstream publishes its own from releases.
+# Only in this fork: publishes our images from main. Upstream publishes its own.
 on:
   push:
     branches: [main]
     paths:
       - "api/**"
-      - "cmd/operator/**"
+      - "cmd/**"
       - "internal/**"
       - "go.mod"
       - "go.sum"
       - "deploy/Dockerfile"
+      - "images/environment/**"
       - ".github/workflows/fork-image.yaml"
   workflow_dispatch:
 
@@ -20,15 +21,23 @@ permissions:
 
 jobs:
   publish:
-    name: Publish the operator image
+    name: "Publish (image: ${{ matrix.image }})"
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
       contents: read
       packages: write
     concurrency:
-      group: ${{ github.workflow }}
+      group: ${{ github.workflow }}-${{ matrix.image }}
       cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: operator
+            dockerfile: ./deploy/Dockerfile
+          - image: environment
+            dockerfile: ./images/environment/Dockerfile
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -42,10 +51,10 @@ jobs:
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          file: ./deploy/Dockerfile
+          file: ${{ matrix.dockerfile }}
           platforms: linux/amd64
           push: true
           tags: |
-            ghcr.io/${{ github.repository }}/operator:latest
-            ghcr.io/${{ github.repository }}/operator:sha-${{ github.sha }}
+            ghcr.io/${{ github.repository }}/${{ matrix.image }}:latest
+            ghcr.io/${{ github.repository }}/${{ matrix.image }}:sha-${{ github.sha }}
           labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
